@@ -13,6 +13,18 @@ module.exports = function (app, pool) {
     { q: 'Which song is traditionally sung at midnight in English-speaking countries?', options: ['Jingle Bells', 'Auld Lang Syne', 'Happy Birthday', 'Yesterday'], correct: 1 },
     { q: 'Which city hosts the famous Times Square Ball Drop?', options: ['London', 'Sydney', 'New York', 'Paris'], correct: 2 },
     { q: 'Which is the first big city to welcome the New Year (Sydney, Moscow, Tashkent, London)?', options: ['Moscow', 'Tashkent', 'London', 'Sydney'], correct: 3 },
+    { q: 'What is the traditional New Year’s Eve drink that “pops”?', options: ['Champagne', 'Milk', 'Tea', 'Lemonade'], correct: 0 },
+    { q: 'Which animal is the symbol of the year 2027 in the Chinese zodiac?', options: ['Goat', 'Rabbit', 'Dragon', 'Pig'], correct: 0 },
+    { q: 'What do we usually make on 1 January to improve our lives?', options: ['A resolution', 'A revolution', 'A reservation', 'A recipe'], correct: 0 },
+    { q: 'Choose the correct sentence.', options: ['I will travel next year.', 'I travel will next year.', 'I will travelling next year.', 'I am will travel next year.'], correct: 0 },
+    { q: 'Which word means "the night before a holiday"?', options: ['Eve', 'Even', 'Evening', 'Ever'], correct: 0 },
+    { q: 'Complete: "Happy New ___!"', options: ['Year', 'Years', 'Yearly', 'Yeah'], correct: 0 },
+    { q: 'Which month comes right after December?', options: ['January', 'November', 'February', 'October'], correct: 0 },
+    { q: 'What is the past simple of "make"?', options: ['made', 'maked', 'making', 'makes'], correct: 0 },
+    { q: 'What is the opposite of "begin"?', options: ['end', 'start', 'open', 'join'], correct: 0 },
+    { q: 'Which of these is something you hang on a New Year tree?', options: ['Ornaments', 'Ornaments’ roots', 'Pillows', 'Plates'], correct: 0 },
+    { q: 'How many months are there in a year?', options: ['12', '10', '13', '11'], correct: 0 },
+    { q: 'Choose the correct form: "She ___ a gift for you yesterday."', options: ['bought', 'buyed', 'buys', 'buying'], correct: 0 },
   ];
   const QUESTION_SECONDS = 20;
 
@@ -28,6 +40,13 @@ module.exports = function (app, pool) {
   const nameOf = s => `${s.first_name || ''} ${s.last_name || ''}`.trim();
   const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
+  // Shuffle each question's options (and track the correct index) so a default list isn't "always A".
+  const shuffleOptions = qs => qs.map(q => {
+    const idx = shuffle(q.options.map((_, i) => i));
+    return { ...q, options: idx.map(i => q.options[i]), correct: idx.indexOf(q.correct) };
+  });
+  // The host's own saved questions keep their order; the built-in starter set gets shuffled options.
+  const getQuestions = async () => { const saved = await getCfg('party_quiz', null); return saved || shuffleOptions(DEFAULT_QUIZ); };
   let game = null; // null | quiz | mafia
 
   /* ───────── QUIZ ───────── */
@@ -459,12 +478,12 @@ module.exports = function (app, pool) {
     try {
       const type = req.body.type;
       if (type === 'quiz') {
-        const questions = await getCfg('party_quiz', DEFAULT_QUIZ);
+        const questions = await getQuestions();
         game = { type: 'quiz', phase: 'lobby', players: new Map(), questions, qi: 0, answers: [], scores: {} };
       } else if (type === 'mafia') {
         game = { type: 'mafia', phase: 'lobby', mafiaCount: null, players: new Map(), round: 1, log: [], private: {}, votes: {}, night: null, winner: null };
       } else if (type === 'battle') {
-        const questions = await getCfg('party_quiz', DEFAULT_QUIZ);
+        const questions = await getQuestions();
         game = { type: 'battle', phase: 'lobby', teams: { A: newTeam(), B: newTeam() }, questions, qi: 0, answers: [], log: [], winner: null };
       } else return res.status(400).json({ error: 'Unknown game.' });
       res.json({ ok: true });
