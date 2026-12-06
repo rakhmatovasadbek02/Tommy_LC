@@ -76,7 +76,7 @@ function mafia(g) {
 }
 function battle(g) {
   const A = g.teams.A, B = g.teams.B;
-  if (g.phase === 'lobby') return `<h1>⚓ Sea Battle</h1><div class="sub">Pick a team in the Party tab</div><div class="two" style="margin-top:3vh">${['A', 'B'].map(t => `<div class="teamcol"><h2>${e(g.teams[t].name)} (${g.teams[t].count})</h2>${g.teams[t].names.map(n => `<span class="pill">${e(n)}</span>`).join('')}</div>`).join('')}</div>`;
+  if (g.phase === 'lobby') return `<h1>⚓ Quiz Battle</h1><div class="sub">Pick a team in the Party tab</div><div class="two" style="margin-top:3vh">${['A', 'B'].map(t => `<div class="teamcol"><h2>${e(g.teams[t].name)} (${g.teams[t].count})</h2>${g.teams[t].names.map(n => `<span class="pill">${e(n)}</span>`).join('')}</div>`).join('')}</div>`;
   if (g.phase === 'placement') return `<h1>⚓ Place your ships!</h1><div class="two" style="margin-top:3vh"><div class="teamcol center"><h2>${e(A.name)}</h2><div class="big" style="margin:0">${A.ready ? '✅' : '⏳'}</div></div><div class="teamcol center"><h2>${e(B.name)}</h2><div class="big" style="margin:0">${B.ready ? '✅' : '⏳'}</div></div></div>`;
   let h = `<div class="top"><h2 style="margin:0">⚓ ${e(A.name)} <b>${A.sunkEnemy}</b> — <b>${B.sunkEnemy}</b> ${e(B.name)}</h2><span class="sub">${g.phase === 'over' ? '' : 'Question ' + (g.qIndex + 1) + ' / ' + g.qTotal}</span></div>`;
   if (g.phase === 'over') h += `<div class="big" style="margin:0">${g.winner === 'draw' ? '🤝' : '🏆'}</div><h1 class="center">${g.winner === 'draw' ? 'Draw!' : e(g.teams[g.winner].name) + ' wins!'}</h1>`;

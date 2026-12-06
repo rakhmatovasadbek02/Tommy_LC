@@ -59,7 +59,37 @@ module.exports = function (app, pool) {
   });
   // The host's own saved questions keep their order; the built-in starter set gets shuffled options.
   const getQuestions = async () => { const saved = await getCfg('party_quiz', null); return saved || shuffleOptions(DEFAULT_QUIZ); };
-  let game = null; // null | quiz | mafia
+  let game = null, gameSeq = 0;
+  // Pre-registration for games: checked-in students tap a game to queue; the host opens that game
+  // and everyone queued is put straight into its lobby. In memory (a server restart empties it).
+  const queues = { battle: new Map(), mafia: new Map() };
+  const lastResults = new Map(); // student id -> { game, text } from the most recent finished game
+  const GAME_LABEL = { battle: 'Quiz', mafia: 'Mafia', quiz: 'Quiz' };
+  function resultFor(g, sid) {
+    if (g.type === 'battle') {
+      const t = teamOf(g, sid); if (!t || g.phase !== 'over') return null;
+      return g.winner === 'draw' ? 'It was a draw' : g.winner === t ? 'Your team won 🏆' : 'Your team lost — good game!';
+    }
+    if (g.type === 'mafia') {
+      const p = g.players.get(sid); if (!p || !p.role || g.phase !== 'over') return null;
+      return `You were ${p.role} — ${g.winner === 'town' ? 'the town won' : 'the mafia won'}`;
+    }
+    if (g.type === 'quiz' && g.phase === 'finished' && g.players.has(sid)) return `Rank ${quizRank(g, sid)} of ${g.players.size}`;
+    return null;
+  }
+  function finishGame() { // remember each player's result so their phone can show it on the waiting screen
+    if (!game) return;
+    const ids = game.type === 'battle' ? [...game.teams.A.members.keys(), ...game.teams.B.members.keys()] : [...game.players.keys()];
+    for (const id of ids) { const text = resultFor(game, id); if (text) lastResults.set(id, { game: GAME_LABEL[game.type], text }); }
+  }
+  function adoptQueue(g) {
+    const q = queues[g.type]; if (!q) return;
+    if (g.type === 'mafia') for (const [id, name] of q) g.players.set(id, name);
+    else for (const [id, name] of shuffle([...q])) { // battle: balance the two teams, players can still switch
+      const t = g.teams.A.members.size <= g.teams.B.members.size ? 'A' : 'B'; g.teams[t].members.set(id, name);
+    }
+    q.clear();
+  } // null | quiz | mafia
 
   /* ───────── QUIZ ───────── */
   function quizTick(g) {
@@ -93,7 +123,7 @@ module.exports = function (app, pool) {
   }
   function quizView(g, sid, isHost) { // isHost: host/big-screen views may show everyone's names; students never do
     const q = g.questions[g.qi];
-    const v = { type: 'quiz', phase: g.phase, joined: g.players.has(sid), playerCount: g.players.size,
+    const v = { type: 'quiz', id: g.id, phase: g.phase, joined: g.players.has(sid), playerCount: g.players.size,
       qIndex: g.qi, qTotal: g.questions.length };
     if (g.phase === 'question') {
       v.question = { q: q.q, options: q.options };
@@ -206,7 +236,7 @@ module.exports = function (app, pool) {
   function mafiaView(g, sid, isHost, screen) {
     mafiaTick(g);
     const me = g.phase === 'lobby' ? null : g.players.get(sid);
-    const v = { type: 'mafia', me: sid, phase: g.phase, joined: g.players.has(sid), playerCount: g.players.size, round: g.round,
+    const v = { type: 'mafia', id: g.id, me: sid, phase: g.phase, joined: g.players.has(sid), playerCount: g.players.size, round: g.round,
       log: g.log.slice(-8), winner: g.winner || null };
     if (g.phase === 'lobby') { if (isHost || screen) v.players = [...g.players.values()]; }
     else v.players = [...g.players.entries()].map(([id, p]) => ({ id, name: p.name, alive: p.alive,
@@ -338,7 +368,7 @@ module.exports = function (app, pool) {
   function battleView(g, sid, screen) {
     battleTick(g);
     const my = sid ? teamOf(g, sid) : null;
-    const v = { type: 'battle', phase: g.phase, joined: !!my, myTeam: my, playerCount: bAllPlayers(g), qIndex: g.qi, qTotal: g.questions.length,
+    const v = { type: 'battle', id: g.id, phase: g.phase, joined: !!my, myTeam: my, playerCount: bAllPlayers(g), qIndex: g.qi, qTotal: g.questions.length,
       winner: g.winner || null, log: g.log.slice(-8), N, fleet: FLEET,
       teams: {} };
     for (const t of ['A', 'B']) {
@@ -404,7 +434,7 @@ module.exports = function (app, pool) {
       const sid = req.student.id;
       const info = await getCfg('party_info', { enabled: false });
       const st = await rsvpState(info, sid);
-      res.json({ info, ...timing(info), signupBefore: st.before, regEnded: st.ended, eligible: Number(req.student.balance || 0) > 0, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
+      res.json({ info, ...timing(info), queue: { battle: queues.battle.has(sid), mafia: queues.mafia.has(sid) }, queueCounts: { battle: queues.battle.size, mafia: queues.mafia.size }, lastResult: lastResults.get(sid) || null, signupBefore: st.before, regEnded: st.ended, eligible: Number(req.student.balance || 0) > 0, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/student/party/rsvp', async (req, res) => {
@@ -463,6 +493,25 @@ module.exports = function (app, pool) {
     catch (e) { res.status(400).json({ error: e.message }); }
   });
 
+  app.post('/api/student/party/queue', async (req, res) => {
+    try {
+      const sid = req.student.id, type = req.body.game, on = req.body.on !== false;
+      if (!queues[type]) return res.status(400).json({ error: 'Unknown game.' });
+      const ok = await pool.query('SELECT checked_in_at FROM party_rsvps WHERE student_id=$1', [sid]);
+      if (!ok.rows[0] || !ok.rows[0].checked_in_at) return res.status(403).json({ error: 'Press “I’m here” first.' });
+      if (on) {
+        // if that game's lobby is already open, go straight in
+        if (game && game.type === type && game.phase === 'lobby') {
+          if (type === 'mafia') game.players.set(sid, nameOf(req.student));
+          else if (!teamOf(game, sid)) game.teams[game.teams.A.members.size <= game.teams.B.members.size ? 'A' : 'B'].members.set(sid, nameOf(req.student));
+        } else queues[type].set(sid, nameOf(req.student));
+      } else {
+        queues[type].delete(sid);
+        if (game && game.type === type && game.phase === 'lobby') { if (type === 'mafia') game.players.delete(sid); else { game.teams.A.members.delete(sid); game.teams.B.members.delete(sid); } }
+      }
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
   const battleTeamOf = req => { if (!game || game.type !== 'battle') throw new Error('No battle running.'); const t = teamOf(game, req.student.id); if (!t) throw new Error('You are not on a team.'); return t; };
   app.post('/api/student/party/battle/place', (req, res) => {
     try {
@@ -494,7 +543,7 @@ module.exports = function (app, pool) {
           FROM party_rsvps r JOIN students s ON s.id = r.student_id ORDER BY r.created_at`),
       ]);
       res.json({ info, quiz, rsvps: rs.rows.map(r => ({ id: r.id, name: nameOf(r), phone: r.phone || '', groups: r.groups || '', at: r.created_at, checkedIn: !!r.checked_in_at })),
-        game: game ? gameView('__host__', true, true) : null });
+        queues: { battle: [...queues.battle.values()], mafia: [...queues.mafia.values()] }, game: game ? gameView('__host__', true, true) : null });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.put('/api/party/info', async (req, res) => {
@@ -545,6 +594,7 @@ module.exports = function (app, pool) {
   app.post('/api/party/game/open', async (req, res) => {
     try {
       const type = req.body.type;
+      finishGame();
       if (type === 'quiz') {
         const questions = await getQuestions();
         game = { type: 'quiz', phase: 'lobby', players: new Map(), questions, qi: 0, answers: [], scores: {} };
@@ -554,6 +604,7 @@ module.exports = function (app, pool) {
         const questions = await getQuestions();
         game = { type: 'battle', phase: 'lobby', teams: { A: newTeam(), B: newTeam() }, questions, qi: 0, answers: [], log: [], winner: null };
       } else return res.status(400).json({ error: 'Unknown game.' });
+      game.id = ++gameSeq; adoptQueue(game);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
@@ -602,5 +653,5 @@ module.exports = function (app, pool) {
       res.json({ info, ...timing(info), goingCount: c.rows[0].n, game: game ? gameView('__screen__', game.type !== 'mafia', true) : null }); // mafia: never reveal living roles
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
-  app.post('/api/party/game/close', (req, res) => { game = null; res.json({ ok: true }); });
+  app.post('/api/party/game/close', (req, res) => { finishGame(); game = null; res.json({ ok: true }); });
 };

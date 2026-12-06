@@ -140,10 +140,11 @@ async function gcall(path, body) {
 function renderGame() {
   const g = D.game, box = document.getElementById('gameBox');
   if (g && document.activeElement && document.activeElement.id === 'mCount') return; // don't clobber typing
-  if (!g) { box.innerHTML = `<p style="margin-top:0;font-size:13px;color:var(--muted)">Open a lobby, let students join from their phones (Party tab), then start.</p>
-    <button class="pb big" onclick="gcall('open',{type:'quiz'})">🧠 Open Quiz lobby</button> <button class="pb big" onclick="gcall('open',{type:'mafia'})">🔪 Open Mafia lobby</button> <button class="pb big" onclick="gcall('open',{type:'battle'})">⚓ Open Sea Battle lobby</button>
-    <p style="font-size:12px;color:var(--muted)">Only students who registered and checked in can join. Battle and Quiz use the quiz questions below.</p>`; return; }
-  let h = `<p style="margin-top:0"><b>${{ quiz: '🧠 Quiz', mafia: '🔪 Mafia', battle: '⚓ Sea Battle' }[g.type]}</b> — phase: <span class="chip">${g.phase}</span> · ${g.playerCount} player(s)</p>`;
+  if (!g) { const q = D.queues || { battle: [], mafia: [] };
+    box.innerHTML = `<p style="margin-top:0;font-size:13px;color:var(--muted)">Checked-in students queue for a game on their phones. Open a game to put everyone queued into its lobby, then start it.</p>
+    <p><button class="pb big" onclick="gcall('open',{type:'battle'})">⚓ Open Quiz lobby (${q.battle.length} queued)</button> <button class="pb big" onclick="gcall('open',{type:'mafia'})">🔪 Open Mafia lobby (${q.mafia.length} queued)</button></p>
+    ${D.lastNote ? '' : ''}`; return; }
+  let h = `<p style="margin-top:0"><b>${{ quiz: '🧠 Quiz', mafia: '🔪 Mafia', battle: '⚓ Quiz (battle)' }[g.type]}</b> — phase: <span class="chip">${g.phase}</span> · ${g.playerCount} player(s)</p>`;
   let btn = '';
   if (g.type === 'quiz') {
     if (g.phase === 'lobby') { h += (g.players || []).map(n => `<span class="chip">${esc2(n)}</span>`).join(''); btn = 'Start quiz'; }

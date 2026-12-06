@@ -15,6 +15,9 @@
 .pt-hero h1 { font-size: 20px; margin: 6px 0 4px; }
 .pt-hero p { font-size: 13px; opacity: .92; margin: 2px 0; }
 .pt-emoji { font-size: 40px; }
+.pt-queued { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+.pt-flash { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; text-align: center; font: 800 28px 'Poppins', sans-serif; color: #fff; background: var(--accent); animation: ptFlash 1.7s ease-out forwards; pointer-events: none; padding: 20px; }
+@keyframes ptFlash { 0%,30%,60% { opacity: 1; } 15%,45%,75% { opacity: .35; } 100% { opacity: 0; } }
 .pt-cancel { background: #fff; color: #dc2626; border: 1px solid #fca5a5; }
 .pt-cancel:hover { background: #fee2e2; }
 .pt-btn { width: 100%; padding: 15px; font-size: 15px; margin-top: 12px; }
@@ -89,7 +92,7 @@ const ROLE_INFO = {
 
 async function poll() {
   if (busy) return;
-  try { S = await spGet('/api/student/party'); if (S.serverNow) skew = S.serverNow - Date.now(); deadline = S.game && S.game.msLeft != null ? Date.now() + S.game.msLeft : 0; render(); }
+  try { const prevG = S && S.game; S = await spGet('/api/student/party'); gameStartAlert(prevG, S.game); if (S.serverNow) skew = S.serverNow - Date.now(); deadline = S.game && S.game.msLeft != null ? Date.now() + S.game.msLeft : 0; render(); }
   catch (err) { document.getElementById('content').innerHTML = `<div class="sp-banner red">${e(err.message)}</div>`; }
 }
 async function act(fn) {
@@ -98,8 +101,9 @@ async function act(fn) {
   busy = false; poll();
 }
 const rsvp = going => act(() => going ? spPost('/api/student/party/rsvp') : spDelete('/api/student/party/rsvp'));
+const queue = (game, on) => { unlockAudio(); return act(() => spPost('/api/student/party/queue', { game, on })); };
 const checkin = () => act(() => spPost('/api/student/party/checkin'));
-const join = team => act(() => spPost('/api/student/party/join', { team }));
+const join = team => unlockAudio() || act(() => spPost('/api/student/party/join', { team }));
 const answer = c => act(() => spPost('/api/student/party/answer', { choice: c }));
 const fire = (r, c) => act(() => spPost('/api/student/party/battle/fire', { r, c }));
 const ready = () => act(() => spPost('/api/student/party/battle/ready'));
@@ -178,7 +182,7 @@ function mafiaHtml(g) {
 }
 
 
-// ───────── Sea Battle ─────────
+// ───────── Quiz Battle ─────────
 let PL = null, selShip = null, horiz = true; // local fleet placement
 const LET = 'ABCDEFGHIJ';
 function gridHtml(rows, onClickFn, blockedChars) {
@@ -227,13 +231,13 @@ function teamHdr(g) {
 }
 function battleHtml(g) {
   if (!g.joined) {
-    if (g.phase !== 'lobby') return `<div class="sp-card"><div class="sp-card-title">⚓ Sea Battle in progress</div><p style="font-size:13px;color:var(--text-secondary)">Watch the big screen!</p></div>`;
-    return `<div class="sp-card"><div class="sp-card-title">⚓ Sea Battle is open</div><p style="font-size:13px">Pick your team:</p>` + (S.checkedIn
+    if (g.phase !== 'lobby') return `<div class="sp-card"><div class="sp-card-title">⚓ Quiz Battle in progress</div><p style="font-size:13px;color:var(--text-secondary)">Watch the big screen!</p></div>`;
+    return `<div class="sp-card"><div class="sp-card-title">⚓ Quiz Battle is open</div><p style="font-size:13px">Pick your team:</p>` + (S.checkedIn
       ? `<div class="bt-team"><button class="sp-btn sp-btn-primary" onclick="join('A')">${e(g.teams.A.name)}<br><small>${g.teams.A.count} players</small></button><button class="sp-btn sp-btn-primary" onclick="join('B')">${e(g.teams.B.name)}<br><small>${g.teams.B.count} players</small></button></div>`
       : '<p style="font-size:13px;color:var(--text-secondary)">Press “I’m here” below when you arrive at the party to play.</p>') + '</div>';
   }
   const me = g.teams[g.myTeam], oppKey = g.myTeam === 'A' ? 'B' : 'A';
-  if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">⚓ Sea Battle</div><p style="text-align:center;font-size:14px">✅ You’re on <b>${e(me.name)}</b>. Waiting for the host…</p>
+  if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">⚓ Quiz Battle</div><p style="text-align:center;font-size:14px">✅ You’re on <b>${e(me.name)}</b>. Waiting for the host…</p>
     <p class="pt-names"><b>${e(me.name)}:</b> ${me.count} players<br><b>${e(g.teams[oppKey].name)}:</b> ${g.teams[oppKey].count} players</p>
     <div class="bt-team"><button class="sp-btn sp-btn-outline" onclick="join('${oppKey}')">Switch to ${e(g.teams[oppKey].name)}</button></div></div>`;
   if (g.phase === 'placement') {
@@ -271,11 +275,44 @@ function battleHtml(g) {
 }
 const fireTap = (r, c) => fire(r, c);
 
+// ───────── Waiting screen: queue for games, game-start alert ─────────
+const dismissedId = () => { try { return Number(localStorage.getItem('pt_dismissed')); } catch { return 0; } };
+function dismissGame(id) { try { localStorage.setItem('pt_dismissed', String(id)); } catch {} lastHtml = ''; render(); }
+function queueHtml() {
+  const q = S.queue || {}, c = S.queueCounts || {};
+  const card = (key, icon, title, desc) => `<div class="sp-card"><div style="display:flex;align-items:center;gap:12px"><div style="font-size:30px">${icon}</div>
+      <div style="flex:1"><div style="font-weight:700;font-size:15px">${title}</div><div style="font-size:12px;color:var(--text-secondary)">${desc} · ${c[key] || 0} in the queue</div></div></div>
+      <button class="sp-btn ${q[key] ? 'pt-queued' : 'sp-btn-primary'} pt-btn" onclick="queue('${key}', ${!q[key]})">${q[key] ? '✅ You’re in the queue — tap to leave' : 'Join the queue'}</button></div>`;
+  const lr = S.lastResult;
+  return (lr ? `<div class="sp-banner amber" style="background:#f3e8ff;color:#6b21a8;border-color:#e9d5ff"><b>${e(lr.game)}:</b> ${e(lr.text)}</div>` : '') +
+    `<p style="font-size:13px;color:var(--text-secondary);margin:0 0 10px">Tap a game to join its queue. The host starts each game when everyone is ready — your phone will buzz.</p>` +
+    card('battle', '⚓', 'Quiz', 'Quiz battle — two teams, answer to fire') + card('mafia', '🔪', 'Mafia', 'Find the mafia');
+}
+let AC = null;
+function unlockAudio() { try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch {} }
+document.addEventListener('pointerdown', unlockAudio);
+function beep(freq, at, dur) {
+  const o = AC.createOscillator(), g = AC.createGain(); o.type = 'sine'; o.frequency.value = freq;
+  g.gain.setValueAtTime(.0001, AC.currentTime + at); g.gain.exponentialRampToValueAtTime(.35, AC.currentTime + at + .02); g.gain.exponentialRampToValueAtTime(.0001, AC.currentTime + at + dur);
+  o.connect(g); g.connect(AC.destination); o.start(AC.currentTime + at); o.stop(AC.currentTime + at + dur + .05);
+}
+function gameStartAlert(prev, now) {
+  if (!prev || !now || prev.id !== now.id || !prev.joined || prev.phase !== 'lobby' || now.phase === 'lobby') return;
+  try { navigator.vibrate && navigator.vibrate([250, 120, 250, 120, 450]); } catch {}
+  try { if (AC) { beep(880, 0, .18); beep(1100, .22, .18); beep(1320, .44, .32); } } catch {}
+  const f = document.createElement('div'); f.className = 'pt-flash'; f.textContent = '🎮 Your game is starting!';
+  document.body.appendChild(f); setTimeout(() => f.remove(), 1800);
+}
+
 function render() {
   const g = S.game;
   if (!g || g.phase !== 'placement') { PL = null; selShip = null; }
   let html = '';
-  if (g) html += g.type === 'quiz' ? quizHtml(g) : g.type === 'battle' ? battleHtml(g) : mafiaHtml(g);
+  const done = !!g && (g.phase === 'over' || g.phase === 'finished');
+  const inGame = !!g && g.joined && !(done && dismissedId() === g.id);
+  if (g && (inGame || !g.joined)) html += g.type === 'quiz' ? quizHtml(g) : g.type === 'battle' ? battleHtml(g) : mafiaHtml(g);
+  if (inGame && done) html += `<button class="sp-btn sp-btn-outline pt-btn" style="margin-bottom:14px" onclick="dismissGame(${g.id})">Back to the waiting screen</button>`;
+  if (S.checkedIn && !inGame) html += queueHtml();
   html += partyCard();
   const el = document.getElementById('content');
   if (html !== lastHtml) { lastHtml = html; el.className = ''; el.innerHTML = html; }
