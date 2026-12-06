@@ -378,7 +378,9 @@ module.exports = function (app, pool) {
     const hh = m && +m[1] < 24 && +m[2] < 60 ? String(m[1]).padStart(2, '0') + ':' + m[2] : '00:00';
     return Date.parse(`${info.date}T${hh}:00+05:00`);
   }
-  const timing = info => { const st = startMs(info); return { startsAt: st, serverNow: Date.now(), checkinOpen: st == null || Date.now() >= st }; };
+  // Sign-up closes at the end of the deadline day (23:59:59 Tashkent).
+  const deadlineMs = info => /^\d{4}-\d{2}-\d{2}$/.test(info.deadline || '') ? Date.parse(`${info.deadline}T23:59:59.999+05:00`) : null;
+  const timing = info => { const st = startMs(info); return { startsAt: st, deadlineAt: deadlineMs(info), serverNow: Date.now(), checkinOpen: st == null || Date.now() >= st }; };
   const todayTz = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tashkent' }); // YYYY-MM-DD
   const shortName = s => `${s.first_name || ''} ${(s.last_name || '').slice(0, 1)}${s.last_name ? '.' : ''}`.trim();
   async function rsvpState(info, sid) {
