@@ -91,6 +91,7 @@ async function act(fn) {
   busy = false; poll();
 }
 const rsvp = going => act(() => going ? spPost('/api/student/party/rsvp') : spDelete('/api/student/party/rsvp'));
+const checkin = () => act(() => spPost('/api/student/party/checkin'));
 const join = team => act(() => spPost('/api/student/party/join', { team }));
 const answer = c => act(() => spPost('/api/student/party/answer', { choice: c }));
 const fire = (r, c) => act(() => spPost('/api/student/party/battle/fire', { r, c }));
@@ -106,7 +107,10 @@ function partyCard() {
       ${i.note ? `<p>${e(i.note)}</p>` : ''}<p style="margin-top:8px">${S.goingCount} student${S.goingCount === 1 ? '' : 's'} going${i.deadline ? ' · sign up by ' + e(i.deadline) : ''}</p></div>
     ${S.going
       ? `<div class="sp-banner amber" style="background:#dcfce7;color:#166534;border-color:#bbf7d0"><i class="fas fa-circle-check"></i> You’re going! See you there.</div>
-         <button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>`
+         ${S.checkedIn
+           ? `<div class="sp-banner amber" style="background:#dbeafe;color:#1e40af;border-color:#bfdbfe"><i class="fas fa-location-dot"></i> You’re checked in — you can join the games!</div>`
+           : `<button class="sp-btn sp-btn-primary pt-btn" onclick="checkin()">📍 I’m here</button><p style="font-size:12px;color:var(--text-secondary);text-align:center;margin:6px 0 0">Press this when you arrive at the party — it lets you join the games.</p>
+              <button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>`}`
       : S.closed ? `<div class="sp-banner red">${S.closedWhy === 'full' ? 'Sorry, the party is full.' : 'Sign-up has closed.'}</div>`
       : `<button class="sp-btn sp-btn-primary pt-btn" onclick="rsvp(true)">🎟️ I’m coming to the party</button>`}
     ${S.names && S.names.length ? `<div class="sp-card" style="margin-top:14px"><div class="sp-card-title">Who’s going (${S.names.length}${i.capacity ? ' / ' + i.capacity : ''})</div><div class="pt-names">${S.names.map(e).join(' · ')}</div></div>` : ''}`;
@@ -114,7 +118,7 @@ function partyCard() {
 
 function quizHtml(g) {
   if (!g.joined) return g.phase === 'lobby'
-    ? `<div class="sp-card"><div class="sp-card-title">🧠 Quiz is open</div><p style="font-size:13px">${g.playerCount} player(s) waiting.</p>${S.going ? '<button class="sp-btn sp-btn-primary pt-btn" onclick="join()">Join the quiz</button>' : '<p style="font-size:13px;color:var(--text-secondary)">Sign up for the party below to play.</p>'}</div>`
+    ? `<div class="sp-card"><div class="sp-card-title">🧠 Quiz is open</div><p style="font-size:13px">${g.playerCount} player(s) waiting.</p>${S.checkedIn ? '<button class="sp-btn sp-btn-primary pt-btn" onclick="join()">Join the quiz</button>' : '<p style="font-size:13px;color:var(--text-secondary)">Press “I’m here” below when you arrive at the party to play.</p>'}</div>`
     : `<div class="sp-card"><div class="sp-card-title">🧠 Quiz in progress</div><p style="font-size:13px;color:var(--text-secondary)">You joined too late for this one — watch the screen!</p></div>`;
   if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">🧠 Quiz</div><p style="font-size:14px;text-align:center;padding:14px 0">✅ You’re in! Waiting for the host to start…<br><b>${g.playerCount}</b> player(s)</p></div>`;
   if (g.phase === 'question' || g.phase === 'reveal') {
@@ -138,7 +142,7 @@ function boardHtml(b) {
 
 function mafiaHtml(g) {
   if (!g.joined) return g.phase === 'lobby'
-    ? `<div class="sp-card"><div class="sp-card-title">🔪 Mafia is open</div><p style="font-size:13px">${g.playerCount} player(s) waiting (need 4+).</p>${S.going ? '<button class="sp-btn sp-btn-primary pt-btn" onclick="join()">Join Mafia</button>' : '<p style="font-size:13px;color:var(--text-secondary)">Sign up for the party below to play.</p>'}</div>`
+    ? `<div class="sp-card"><div class="sp-card-title">🔪 Mafia is open</div><p style="font-size:13px">${g.playerCount} player(s) waiting (need 4+).</p>${S.checkedIn ? '<button class="sp-btn sp-btn-primary pt-btn" onclick="join()">Join Mafia</button>' : '<p style="font-size:13px;color:var(--text-secondary)">Press “I’m here” below when you arrive at the party to play.</p>'}</div>`
     : `<div class="sp-card"><div class="sp-card-title">🔪 Mafia in progress</div><p style="font-size:13px;color:var(--text-secondary)">The game already started — enjoy watching!</p></div>`;
   if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">🔪 Mafia</div><p style="text-align:center;font-size:14px;padding:10px 0">✅ You’re in! Waiting for the host…</p><div>${g.players.map(n => `<span class="pt-pl">${e(n)}</span>`).join('')}</div></div>`;
   const ri = ROLE_INFO[g.myRole] || ['', ''];
@@ -211,9 +215,9 @@ function teamHdr(g) {
 function battleHtml(g) {
   if (!g.joined) {
     if (g.phase !== 'lobby') return `<div class="sp-card"><div class="sp-card-title">⚓ Sea Battle in progress</div><p style="font-size:13px;color:var(--text-secondary)">Watch the big screen!</p></div>`;
-    return `<div class="sp-card"><div class="sp-card-title">⚓ Sea Battle is open</div><p style="font-size:13px">Pick your team:</p>` + (S.going
+    return `<div class="sp-card"><div class="sp-card-title">⚓ Sea Battle is open</div><p style="font-size:13px">Pick your team:</p>` + (S.checkedIn
       ? `<div class="bt-team"><button class="sp-btn sp-btn-primary" onclick="join('A')">${e(g.teams.A.name)}<br><small>${g.teams.A.count} players</small></button><button class="sp-btn sp-btn-primary" onclick="join('B')">${e(g.teams.B.name)}<br><small>${g.teams.B.count} players</small></button></div>`
-      : '<p style="font-size:13px;color:var(--text-secondary)">Sign up for the party below to play.</p>') + '</div>';
+      : '<p style="font-size:13px;color:var(--text-secondary)">Press “I’m here” below when you arrive at the party to play.</p>') + '</div>';
   }
   const me = g.teams[g.myTeam], oppKey = g.myTeam === 'A' ? 'B' : 'A';
   if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">⚓ Sea Battle</div><p style="text-align:center;font-size:14px">✅ You’re on <b>${e(me.name)}</b>. Waiting for the host…</p>

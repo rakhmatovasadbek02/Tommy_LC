@@ -5,7 +5,19 @@
 // (quiz question timeout) are applied lazily by tick() on every read — no timers.
 module.exports = function (app, pool) {
   pool.query(`CREATE TABLE IF NOT EXISTS party_rsvps (
-    student_id TEXT PRIMARY KEY, created_at TIMESTAMPTZ DEFAULT NOW())`).catch(e => console.warn('[party]', e.message));
+    student_id TEXT PRIMARY KEY, created_at TIMESTAMPTZ DEFAULT NOW())`)
+    .then(() => pool.query('ALTER TABLE party_rsvps ADD COLUMN IF NOT EXISTS checked_in_at TIMESTAMPTZ'))
+    .catch(e => console.warn('[party]', e.message));
+
+  // The sign-up list and game controls are for administration only: CEO, Head Admin, Manager, Admin.
+  // (Mounted at /api/party, after the global staff-auth middleware has set req.user.)
+  const ADMIN_TITLES = ['ceo', 'head admin', 'manager', 'admin'];
+  app.use('/api/party', (req, res, next) => {
+    const u = req.user || {};
+    const roles = (Array.isArray(u.roles) && u.roles.length ? u.roles : [u.title]).map(r => String(r || '').trim().toLowerCase());
+    if (!roles.some(r => ADMIN_TITLES.includes(r))) return res.status(403).json({ error: 'The party list is only available to CEO, Manager and Admin accounts.' });
+    next();
+  });
 
   const DEFAULT_QUIZ = [
     { q: 'In which country did the tradition of New Year fireworks begin?', options: ['China', 'Italy', 'Brazil', 'Spain'], correct: 0 },
@@ -363,20 +375,20 @@ module.exports = function (app, pool) {
   const shortName = s => `${s.first_name || ''} ${(s.last_name || '').slice(0, 1)}${s.last_name ? '.' : ''}`.trim();
   async function rsvpState(info, sid) {
     const [mine, all] = await Promise.all([
-      pool.query('SELECT 1 FROM party_rsvps WHERE student_id=$1', [sid]),
+      pool.query('SELECT checked_in_at FROM party_rsvps WHERE student_id=$1', [sid]),
       pool.query(`SELECT s.first_name, s.last_name FROM party_rsvps r JOIN students s ON s.id=r.student_id ORDER BY r.created_at`),
     ]);
     const going = !!mine.rows[0], count = all.rows.length;
     const pastDeadline = !!(info.deadline && todayTz() > info.deadline);
     const full = !!(info.capacity && count >= info.capacity);
-    return { going, count, names: all.rows.map(shortName), closed: !going && (pastDeadline || full), closedWhy: pastDeadline ? 'deadline' : full ? 'full' : null };
+    return { going, checkedIn: !!(mine.rows[0] && mine.rows[0].checked_in_at), count, names: all.rows.map(shortName), closed: !going && (pastDeadline || full), closedWhy: pastDeadline ? 'deadline' : full ? 'full' : null };
   }
   app.get('/api/student/party', async (req, res) => {
     try {
       const sid = req.student.id;
       const info = await getCfg('party_info', { enabled: false });
       const st = await rsvpState(info, sid);
-      res.json({ info, going: st.going, goingCount: st.count, names: st.names, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
+      res.json({ info, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, names: st.names, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/student/party/rsvp', async (req, res) => {
@@ -389,6 +401,15 @@ module.exports = function (app, pool) {
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
+  app.post('/api/student/party/checkin', async (req, res) => {
+    try {
+      const info = await getCfg('party_info', { enabled: false });
+      if (info.date && todayTz() !== info.date) return res.status(400).json({ error: `Check-in opens on the party day (${info.date}).` });
+      const r = await pool.query('UPDATE party_rsvps SET checked_in_at = COALESCE(checked_in_at, NOW()) WHERE student_id=$1', [req.student.id]);
+      if (!r.rowCount) return res.status(400).json({ error: 'Sign up for the party first.' });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
   app.delete('/api/student/party/rsvp', async (req, res) => {
     try { await pool.query('DELETE FROM party_rsvps WHERE student_id=$1', [req.student.id]); res.json({ ok: true }); }
     catch (e) { res.status(500).json({ error: e.message }); }
@@ -396,8 +417,8 @@ module.exports = function (app, pool) {
   app.post('/api/student/party/join', async (req, res) => {
     try {
       if (!game || game.phase !== 'lobby') return res.status(400).json({ error: 'No game is open to join.' });
-      const ok = await pool.query('SELECT 1 FROM party_rsvps WHERE student_id=$1', [req.student.id]);
-      if (!ok.rows[0]) return res.status(403).json({ error: 'Only students who signed up for the party can play.' });
+      const ok = await pool.query('SELECT checked_in_at FROM party_rsvps WHERE student_id=$1', [req.student.id]);
+      if (!ok.rows[0] || !ok.rows[0].checked_in_at) return res.status(403).json({ error: 'Press “I’m here” on the Party page to play.' });
       const name = nameOf(req.student), sid = req.student.id;
       if (game.type === 'battle') {
         const t = req.body && req.body.team;
@@ -445,11 +466,11 @@ module.exports = function (app, pool) {
     try {
       const [info, quiz, rs] = await Promise.all([
         getCfg('party_info', { enabled: false }), getCfg('party_quiz', DEFAULT_QUIZ),
-        pool.query(`SELECT s.id, s.first_name, s.last_name, r.created_at,
+        pool.query(`SELECT s.id, s.first_name, s.last_name, s.phone, r.created_at, r.checked_in_at,
             (SELECT string_agg(g.name, ', ') FROM groups g WHERE g.student_ids @> to_jsonb(s.id::text)) AS groups
           FROM party_rsvps r JOIN students s ON s.id = r.student_id ORDER BY r.created_at`),
       ]);
-      res.json({ info, quiz, rsvps: rs.rows.map(r => ({ id: r.id, name: nameOf(r), groups: r.groups || '', at: r.created_at })),
+      res.json({ info, quiz, rsvps: rs.rows.map(r => ({ id: r.id, name: nameOf(r), phone: r.phone || '', groups: r.groups || '', at: r.created_at, checkedIn: !!r.checked_in_at })),
         game: game ? gameView('__host__', true) : null });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
@@ -459,6 +480,30 @@ module.exports = function (app, pool) {
       await setCfg('party_info', { enabled: !!b.enabled, title: String(b.title || '').slice(0, 120), date: String(b.date || ''),
         time: String(b.time || ''), place: String(b.place || '').slice(0, 200), note: String(b.note || '').slice(0, 500),
         capacity: Math.max(0, parseInt(b.capacity, 10) || 0), deadline: /^\d{4}-\d{2}-\d{2}$/.test(b.deadline || '') ? b.deadline : '' });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.get('/api/party/students', async (req, res) => {
+    try {
+      const q = String(req.query.q || '').trim();
+      if (q.length < 2) return res.json([]);
+      const r = await pool.query(`SELECT s.id, s.first_name, s.last_name FROM students s
+        WHERE s.archived IS NOT TRUE AND s.is_test IS NOT TRUE AND s.status NOT IN ('Lead','Trial')
+          AND (s.first_name || ' ' || s.last_name) ILIKE $1 ORDER BY s.first_name LIMIT 8`, ['%' + q + '%']);
+      res.json(r.rows.map(x => ({ id: x.id, name: nameOf(x) })));
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post('/api/party/rsvp', async (req, res) => {
+    try {
+      const st = await pool.query('SELECT 1 FROM students WHERE id=$1', [String(req.body.studentId || '')]);
+      if (!st.rows[0]) return res.status(404).json({ error: 'Student not found.' });
+      await pool.query('INSERT INTO party_rsvps(student_id) VALUES($1) ON CONFLICT DO NOTHING', [req.body.studentId]);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post('/api/party/rsvp/:id/checkin', async (req, res) => {
+    try {
+      await pool.query(`UPDATE party_rsvps SET checked_in_at = ${req.body.value === false ? 'NULL' : 'COALESCE(checked_in_at, NOW())'} WHERE student_id=$1`, [req.params.id]);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });

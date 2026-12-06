@@ -52,8 +52,17 @@
       <div id="gameBox"></div>
     </div>
 
-    <div class="pc"><h2>Going <span id="goCount" class="chip"></span></h2>
-      <div style="overflow-x:auto"><table class="pt"><thead><tr><th>Student</th><th>Group</th><th></th></tr></thead><tbody id="rsvps"></tbody></table></div>
+    <div class="pc"><h2>Sign-ups <span id="goCount" class="chip"></span> <span id="inCount" class="chip"></span>
+        <button class="pb alt" style="float:right;font-size:12px" onclick="exportCsv()">⬇ Export CSV</button></h2>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <input id="fSearch" placeholder="Search name…" oninput="renderRsvps()" style="flex:1;min-width:140px;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px">
+        <select id="fGroup" onchange="renderRsvps()" style="padding:8px 10px;border:1.5px solid var(--border);border-radius:8px"><option value="">All groups</option></select>
+        <select id="fIn" onchange="renderRsvps()" style="padding:8px 10px;border:1.5px solid var(--border);border-radius:8px"><option value="">Everyone</option><option value="1">Checked in</option><option value="0">Not checked in</option></select>
+      </div>
+      <div style="overflow-x:auto"><table class="pt"><thead><tr><th>Student</th><th>Group</th><th>Phone</th><th>Checked in</th><th></th></tr></thead><tbody id="rsvps"></tbody></table></div>
+      <div style="margin-top:14px;position:relative"><label style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted)">Add a student by hand</label>
+        <input id="addQ" placeholder="Type a name (2+ letters)…" oninput="searchAdd()" style="width:100%;padding:9px 10px;border:1.5px solid var(--border);border-radius:8px;box-sizing:border-box;margin-top:4px">
+        <div id="addRes"></div></div>
     </div>
 
     <div class="pc"><h2>Quiz questions</h2>
@@ -67,6 +76,7 @@
 <script src="shared.js"></script>
 <script>
 requireAuth('students');
+if (!isAdministration()) { location.replace('index.html'); }
 renderSidebar('party');
 const esc2 = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let D = null, quiz = [], typing = false;
@@ -86,11 +96,43 @@ async function saveInfo() {
   try { await apiPut('/api/party/info', { title: iTitle.value, date: iDate.value, time: iTime.value, place: iPlace.value, note: iNote.value, capacity: iCap.value, deadline: iDeadline.value, enabled: iOn.checked }); showToast('Saved'); }
   catch (e) { showToast(e.message, 'error'); }
 }
-function renderRsvps() {
-  goCount.textContent = D.rsvps.length;
-  rsvps.innerHTML = D.rsvps.map(r => `<tr><td>${esc2(r.name)}</td><td>${esc2(r.groups) || '—'}</td><td><button class="pb alt" onclick="rmRsvp('${esc2(r.id)}')">Remove</button></td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--muted)">Nobody yet.</td></tr>';
+function visibleRsvps() {
+  const q = fSearch.value.trim().toLowerCase(), g = fGroup.value, c = fIn.value;
+  return D.rsvps.filter(r => (!q || r.name.toLowerCase().includes(q)) && (!g || (r.groups || '').split(', ').includes(g)) && (!c || (c === '1') === r.checkedIn));
 }
+function renderRsvps() {
+  goCount.textContent = D.rsvps.length + ' signed up';
+  inCount.textContent = D.rsvps.filter(r => r.checkedIn).length + ' checked in';
+  const gs = [...new Set(D.rsvps.flatMap(r => (r.groups || '').split(', ').filter(Boolean)))].sort();
+  if (fGroup.options.length - 1 !== gs.length) { const cur = fGroup.value; fGroup.innerHTML = '<option value="">All groups</option>' + gs.map(x => `<option>${esc2(x)}</option>`).join(''); fGroup.value = cur; }
+  const rows = visibleRsvps();
+  rsvps.innerHTML = rows.map(r => `<tr><td>${esc2(r.name)}</td><td>${esc2(r.groups) || '—'}</td><td>${esc2(r.phone) || '—'}</td>
+    <td><button class="pb ${r.checkedIn ? '' : 'alt'}" style="padding:5px 10px" onclick="toggleIn('${esc2(r.id)}',${!r.checkedIn})">${r.checkedIn ? '✅ Here' : 'Check in'}</button></td>
+    <td><button class="pb alt" style="padding:5px 10px" onclick="rmRsvp('${esc2(r.id)}')">Remove</button></td></tr>`).join('') || '<tr><td colspan="5" style="color:var(--muted)">Nobody matches.</td></tr>';
+}
+async function toggleIn(id, v) { try { await apiPost('/api/party/rsvp/' + encodeURIComponent(id) + '/checkin', { value: v }); } catch (e) { showToast(e.message, 'error'); } load(); }
 async function rmRsvp(id) { if (!confirm('Remove this student from the list?')) return; await apiDelete('/api/party/rsvp/' + encodeURIComponent(id)); load(); }
+let addTimer = null;
+function searchAdd() {
+  clearTimeout(addTimer);
+  addTimer = setTimeout(async () => {
+    const q = addQ.value.trim();
+    if (q.length < 2) { addRes.innerHTML = ''; return; }
+    try {
+      const rs = await apiGet('/api/party/students?q=' + encodeURIComponent(q));
+      addRes.innerHTML = rs.map(r => `<div style="padding:8px 10px;border:1px solid var(--border);border-top:0;cursor:pointer;background:#fff" onclick="addStudent('${esc2(r.id)}')">+ ${esc2(r.name)}</div>`).join('') || '<div style="padding:8px;color:var(--muted)">No match.</div>';
+    } catch (e) { showToast(e.message, 'error'); }
+  }, 250);
+}
+async function addStudent(id) { try { await apiPost('/api/party/rsvp', { studentId: id }); addQ.value = ''; addRes.innerHTML = ''; showToast('Added'); } catch (e) { showToast(e.message, 'error'); } load(); }
+function exportCsv() {
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = [['Name', 'Group', 'Phone', 'Signed up', 'Checked in'].map(q).join(',')].concat(visibleRsvps().map(r =>
+    [r.name, r.groups, r.phone, new Date(r.at).toLocaleString('en-GB'), r.checkedIn ? 'Yes' : 'No'].map(q).join(',')));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'party-signups.csv'; a.click();
+}
 
 async function gcall(path, body) {
   typing = false; try { await apiPost('/api/party/game/' + path, body || {}); } catch (e) { showToast(e.message, 'error'); } load(); }

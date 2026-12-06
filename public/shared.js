@@ -568,6 +568,7 @@ function renderSidebar(activePage) {
    const links = section.items
      .filter(item => {
        if (item.feature === '_students_or_vocab') return can('students') || can('vocab');
+       if (item.page === 'party') return isAdministration(); // CEO / Head Admin / Manager / Admin only
        if (item.feature === '_control') return can('staff') || can('archived') || can('actions') || can('feedback');
        return can(item.feature);
      })
