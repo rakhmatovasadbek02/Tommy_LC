@@ -39,6 +39,25 @@
 .pt-pl.dead { text-decoration: line-through; opacity: .5; background: var(--border); }
 .pt-log { font-size: 12.5px; color: var(--text-secondary); padding: 5px 0; border-bottom: 1px dashed var(--border); }
 .pt-priv { background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 8px 12px; font-size: 13px; margin-bottom: 8px; font-weight: 600; }
+
+.bt-grid { display: grid; grid-template-columns: 18px repeat(10, 1fr); gap: 2px; margin: 8px 0 12px; }
+.bt-h { font-size: 9.5px; font-weight: 700; color: var(--text-tertiary); text-align: center; align-self: center; }
+.bt-c { aspect-ratio: 1; border-radius: 4px; background: #dbeafe; border: none; padding: 0; font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+.bt-c.S { background: #64748b; }
+.bt-c.X { background: #dc2626; color: #fff; }
+.bt-c.X::after { content: '✕'; }
+.bt-c.\# { background: #7f1d1d; color: #fff; }
+.bt-c.\#::after { content: '✕'; }
+.bt-c.o { background: #e5e7eb; }
+.bt-c.o::after { content: '•'; color: #94a3b8; }
+.bt-c.tap { cursor: pointer; box-shadow: inset 0 0 0 1px #93c5fd; }
+.bt-ships { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.bt-ship { padding: 8px 12px; border-radius: 10px; border: 2px solid var(--border); background: var(--surface); font: 700 12.5px 'Poppins', sans-serif; cursor: pointer; }
+.bt-ship.sel { border-color: var(--accent); background: var(--accent-light); }
+.bt-ship.done { opacity: .55; text-decoration: line-through; }
+.bt-team { display: flex; gap: 10px; }
+.bt-team .sp-btn { flex: 1; padding: 16px 8px; }
+.pt-names { font-size: 12.5px; color: var(--text-secondary); line-height: 1.7; }
 </style>
 </head>
 <body>
@@ -72,8 +91,10 @@ async function act(fn) {
   busy = false; poll();
 }
 const rsvp = going => act(() => going ? spPost('/api/student/party/rsvp') : spDelete('/api/student/party/rsvp'));
-const join = () => act(() => spPost('/api/student/party/join'));
+const join = team => act(() => spPost('/api/student/party/join', { team }));
 const answer = c => act(() => spPost('/api/student/party/answer', { choice: c }));
+const fire = (r, c) => act(() => spPost('/api/student/party/battle/fire', { r, c }));
+const ready = () => act(() => spPost('/api/student/party/battle/ready'));
 const doAct = t => act(() => spPost('/api/student/party/act', { target: t }));
 
 function partyCard() {
@@ -82,16 +103,18 @@ function partyCard() {
   const when = [i.date ? new Date(i.date + 'T00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : '', i.time].filter(Boolean).join(' · ');
   return `<div class="pt-hero"><div class="pt-emoji">🎉</div><h1>${e(i.title || 'New Year Party')}</h1>
       ${when ? `<p><i class="fas fa-calendar"></i> ${e(when)}</p>` : ''}${i.place ? `<p><i class="fas fa-location-dot"></i> ${e(i.place)}</p>` : ''}
-      ${i.note ? `<p>${e(i.note)}</p>` : ''}<p style="margin-top:8px">${S.goingCount} student${S.goingCount === 1 ? '' : 's'} going</p></div>
+      ${i.note ? `<p>${e(i.note)}</p>` : ''}<p style="margin-top:8px">${S.goingCount} student${S.goingCount === 1 ? '' : 's'} going${i.deadline ? ' · sign up by ' + e(i.deadline) : ''}</p></div>
     ${S.going
       ? `<div class="sp-banner amber" style="background:#dcfce7;color:#166534;border-color:#bbf7d0"><i class="fas fa-circle-check"></i> You’re going! See you there.</div>
          <button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>`
-      : `<button class="sp-btn sp-btn-primary pt-btn" onclick="rsvp(true)">🎟️ I’m coming to the party</button>`}`;
+      : S.closed ? `<div class="sp-banner red">${S.closedWhy === 'full' ? 'Sorry, the party is full.' : 'Sign-up has closed.'}</div>`
+      : `<button class="sp-btn sp-btn-primary pt-btn" onclick="rsvp(true)">🎟️ I’m coming to the party</button>`}
+    ${S.names && S.names.length ? `<div class="sp-card" style="margin-top:14px"><div class="sp-card-title">Who’s going (${S.names.length}${i.capacity ? ' / ' + i.capacity : ''})</div><div class="pt-names">${S.names.map(e).join(' · ')}</div></div>` : ''}`;
 }
 
 function quizHtml(g) {
   if (!g.joined) return g.phase === 'lobby'
-    ? `<div class="sp-card"><div class="sp-card-title">🧠 Quiz is open</div><p style="font-size:13px">${g.playerCount} player(s) waiting.</p><button class="sp-btn sp-btn-primary pt-btn" onclick="join()">Join the quiz</button></div>`
+    ? `<div class="sp-card"><div class="sp-card-title">🧠 Quiz is open</div><p style="font-size:13px">${g.playerCount} player(s) waiting.</p>${S.going ? '<button class="sp-btn sp-btn-primary pt-btn" onclick="join()">Join the quiz</button>' : '<p style="font-size:13px;color:var(--text-secondary)">Sign up for the party below to play.</p>'}</div>`
     : `<div class="sp-card"><div class="sp-card-title">🧠 Quiz in progress</div><p style="font-size:13px;color:var(--text-secondary)">You joined too late for this one — watch the screen!</p></div>`;
   if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">🧠 Quiz</div><p style="font-size:14px;text-align:center;padding:14px 0">✅ You’re in! Waiting for the host to start…<br><b>${g.playerCount}</b> player(s)</p></div>`;
   if (g.phase === 'question' || g.phase === 'reveal') {
@@ -115,7 +138,7 @@ function boardHtml(b) {
 
 function mafiaHtml(g) {
   if (!g.joined) return g.phase === 'lobby'
-    ? `<div class="sp-card"><div class="sp-card-title">🔪 Mafia is open</div><p style="font-size:13px">${g.playerCount} player(s) waiting (need 4+).</p><button class="sp-btn sp-btn-primary pt-btn" onclick="join()">Join Mafia</button></div>`
+    ? `<div class="sp-card"><div class="sp-card-title">🔪 Mafia is open</div><p style="font-size:13px">${g.playerCount} player(s) waiting (need 4+).</p>${S.going ? '<button class="sp-btn sp-btn-primary pt-btn" onclick="join()">Join Mafia</button>' : '<p style="font-size:13px;color:var(--text-secondary)">Sign up for the party below to play.</p>'}</div>`
     : `<div class="sp-card"><div class="sp-card-title">🔪 Mafia in progress</div><p style="font-size:13px;color:var(--text-secondary)">The game already started — enjoy watching!</p></div>`;
   if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">🔪 Mafia</div><p style="text-align:center;font-size:14px;padding:10px 0">✅ You’re in! Waiting for the host…</p><div>${g.players.map(n => `<span class="pt-pl">${e(n)}</span>`).join('')}</div></div>`;
   const ri = ROLE_INFO[g.myRole] || ['', ''];
@@ -137,10 +160,105 @@ function mafiaHtml(g) {
   return html;
 }
 
+
+// ───────── Sea Battle ─────────
+let PL = null, selShip = null, horiz = true; // local fleet placement
+const LET = 'ABCDEFGHIJ';
+function gridHtml(rows, onClickFn, blockedChars) {
+  let h = '<div class="bt-grid"><span></span>' + [...LET].map(l => `<span class="bt-h">${l}</span>`).join('');
+  rows.forEach((row, r) => {
+    h += `<span class="bt-h">${r + 1}</span>`;
+    [...row].forEach((ch, c) => {
+      const tap = onClickFn && !(blockedChars || '').includes(ch);
+      h += `<button class="bt-c ${ch === '.' ? '' : ch}${tap ? ' tap' : ''}" ${tap ? `onclick="${onClickFn}(${r},${c})"` : 'disabled'}></button>`;
+    });
+  });
+  return h + '</div>';
+}
+const cellsOf = sh => Array.from({ length: sh.len }, (_, i) => sh.h ? [sh.r, sh.c + i] : [sh.r + i, sh.c]);
+function placementRows() {
+  const rows = Array.from({ length: 10 }, () => Array(10).fill('.'));
+  (PL || []).forEach(sh => cellsOf(sh).forEach(([r, c]) => rows[r][c] = 'S'));
+  return rows.map(r => r.join(''));
+}
+function placeTap(r, c) {
+  const hit = (PL || []).findIndex(sh => cellsOf(sh).some(([a, b]) => a === r && b === c));
+  if (hit >= 0) { selShip = PL[hit].len; PL.splice(hit, 1); return renderLocal(); }
+  if (selShip == null) return;
+  const sh = { len: selShip, h: horiz, r: horiz ? r : Math.min(r, 10 - selShip), c: horiz ? Math.min(c, 10 - selShip) : c };
+  const occupied = new Set((PL || []).flatMap(x => cellsOf(x).map(k => k.join())));
+  if (cellsOf(sh).some(k => occupied.has(k.join()))) return spToast('Ships can’t overlap', 'error');
+  PL.push(sh); selShip = null; renderLocal();
+  if (PL.length === 5) act(() => spPost('/api/student/party/battle/place', { ships: PL }));
+}
+function randomPlace() {
+  const used = new Set(); const out = [];
+  for (const len of [5, 4, 3, 3, 2]) for (let t = 0; t < 300; t++) {
+    const h = Math.random() < .5, sh = { len, h, r: Math.floor(Math.random() * (h ? 10 : 11 - len)), c: Math.floor(Math.random() * (h ? 11 - len : 10)) };
+    if (cellsOf(sh).some(k => used.has(k.join()))) continue;
+    cellsOf(sh).forEach(k => used.add(k.join())); out.push(sh); break;
+  }
+  PL = out; selShip = null; renderLocal(); act(() => spPost('/api/student/party/battle/place', { ships: PL }));
+}
+const pickShip = len => { selShip = len; renderLocal(); };
+const flip = () => { horiz = !horiz; renderLocal(); };
+function renderLocal() { render(); }
+
+function teamHdr(g) {
+  const t = g.teams[g.myTeam], o = g.teams[g.myTeam === 'A' ? 'B' : 'A'];
+  return `<div class="pt-meta" style="margin-bottom:8px"><b>${e(t.name)}</b><span>Enemy ships sunk: ${t.sunkEnemy}/${t.fleetSize} · Yours lost: ${o.sunkEnemy}/${o.fleetSize}</span></div>`;
+}
+function battleHtml(g) {
+  if (!g.joined) {
+    if (g.phase !== 'lobby') return `<div class="sp-card"><div class="sp-card-title">⚓ Sea Battle in progress</div><p style="font-size:13px;color:var(--text-secondary)">Watch the big screen!</p></div>`;
+    return `<div class="sp-card"><div class="sp-card-title">⚓ Sea Battle is open</div><p style="font-size:13px">Pick your team:</p>` + (S.going
+      ? `<div class="bt-team"><button class="sp-btn sp-btn-primary" onclick="join('A')">${e(g.teams.A.name)}<br><small>${g.teams.A.count} players</small></button><button class="sp-btn sp-btn-primary" onclick="join('B')">${e(g.teams.B.name)}<br><small>${g.teams.B.count} players</small></button></div>`
+      : '<p style="font-size:13px;color:var(--text-secondary)">Sign up for the party below to play.</p>') + '</div>';
+  }
+  const me = g.teams[g.myTeam], oppKey = g.myTeam === 'A' ? 'B' : 'A';
+  if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">⚓ Sea Battle</div><p style="text-align:center;font-size:14px">✅ You’re on <b>${e(me.name)}</b>. Waiting for the host…</p>
+    <p class="pt-names"><b>${e(me.name)}:</b> ${me.names.map(e).join(', ')}<br><b>${e(g.teams[oppKey].name)}:</b> ${g.teams[oppKey].count} players</p>
+    <div class="bt-team"><button class="sp-btn sp-btn-outline" onclick="join('${oppKey}')">Switch to ${e(g.teams[oppKey].name)}</button></div></div>`;
+  if (g.phase === 'placement') {
+    if (PL === null) PL = (g.myFleet || []).map(x => ({ ...x }));
+    const placed = PL.map(x => x.len), left = [5, 4, 3, 3, 2].filter(l => { const i = placed.indexOf(l); if (i >= 0) { placed.splice(i, 1); return false; } return true; });
+    if (me.ready) return `<div class="sp-card"><div class="sp-card-title">⚓ ${e(me.name)}</div><p style="text-align:center;font-size:14px">✅ Fleet ready! Waiting for the other team…</p>${gridHtml(placementRows())}</div>`;
+    return `<div class="sp-card"><div class="sp-card-title">⚓ Place your fleet — ${e(me.name)}</div>
+      <p style="font-size:12.5px;color:var(--text-secondary);margin:0 0 6px">Your whole team shares one fleet. Pick a ship, then tap a cell. Tap a placed ship to pick it up.</p>
+      <div class="bt-ships">
+        ${left.map(l => `<button class="bt-ship${selShip === l ? ' sel' : ''}" onclick="pickShip(${l})">🚢 ${l}</button>`).join('')}
+        <button class="bt-ship" onclick="flip()">${horiz ? '↔ Horizontal' : '↕ Vertical'}</button><button class="bt-ship" onclick="randomPlace()">🎲 Random</button></div>
+      ${gridHtml(placementRows(), 'placeTap')}
+      ${PL.length === 5 ? '<button class="sp-btn sp-btn-primary pt-btn" onclick="ready()">✅ We’re ready</button>' : `<p style="font-size:12.5px;text-align:center;color:var(--text-secondary)">${5 - PL.length} ship(s) left to place</p>`}</div>`;
+  }
+  if (g.phase === 'question') {
+    const q = g.question;
+    return `<div class="sp-card">${teamHdr(g)}<div class="pt-meta"><span>Question ${g.qIndex + 1}/${g.qTotal}</span><span>${g.answered}/${g.playerCount} answered</span></div>
+      <div class="pt-timer"><div id="ptBar"></div></div><div class="pt-q">${e(q.q)}</div><div style="margin-top:14px">
+      ${q.options.map((o, i) => `<button class="pt-opt${i === g.myAnswer ? ' picked' : ''}" ${g.myAnswer != null ? 'disabled' : `onclick="answer(${i})"`}>${e(o)}</button>`).join('')}</div>
+      <p style="text-align:center;font-size:12.5px;color:var(--text-secondary)">Every correct answer from your team = 1 shot (max 3 per round)</p></div>`;
+  }
+  if (g.phase === 'fire' || g.phase === 'result' || g.phase === 'over') {
+    const fireNow = g.phase === 'fire' && me.shotsLeft > 0;
+    const res = g.phase === 'over'
+      ? `<p style="font-size:17px;font-weight:800;text-align:center">${g.winner === 'draw' ? '🤝 Draw!' : g.winner === g.myTeam ? '🏆 Your team wins!' : 'Your team lost — good game!'}</p>`
+      : `<p style="text-align:center;font-weight:700;margin:2px 0">${g.myAnswer == null ? '⏱️ No answer' : g.myAnswer === g.correct ? '✅ Correct' : '❌ Wrong'} · Correct: ${e(g.question.options[g.correct])}</p>
+         <p style="text-align:center;font-size:13px;margin:2px 0">${e(me.name)} earned <b>${me.earned}</b> correct → ${Math.min(3, me.earned)} shot(s)</p>`;
+    return `<div class="sp-card">${teamHdr(g)}${g.phase === 'fire' ? '<div class="pt-timer"><div id="ptBar"></div></div>' : ''}${res}
+      ${g.phase === 'fire' ? `<p style="text-align:center;font-size:15px;font-weight:800;margin:6px 0">${fireNow ? `🎯 Shots left: ${me.shotsLeft} — tap the enemy sea` : me.shotsLeft === 0 ? 'No shots left — wait for the round to end' : ''}</p>` : ''}
+      <div class="sp-card-title" style="margin-top:8px">Enemy waters</div>${gridHtml(g.enemyBoard, fireNow ? 'fireTap' : null, 'oX#')}
+      <div class="sp-card-title">Your fleet</div>${gridHtml(g.myBoard)}
+      ${g.log.slice().reverse().map(l => `<div class="pt-log">${e(l.text)}</div>`).join('')}</div>`;
+  }
+  return '';
+}
+const fireTap = (r, c) => fire(r, c);
+
 function render() {
   const g = S.game;
+  if (!g || g.phase !== 'placement') { PL = null; selShip = null; }
   let html = '';
-  if (g) html += g.type === 'quiz' ? quizHtml(g) : mafiaHtml(g);
+  if (g) html += g.type === 'quiz' ? quizHtml(g) : g.type === 'battle' ? battleHtml(g) : mafiaHtml(g);
   html += partyCard();
   const el = document.getElementById('content');
   if (html !== lastHtml) { lastHtml = html; el.className = ''; el.innerHTML = html; }
@@ -151,7 +269,7 @@ function tickBar() {
   if (bar && S.game && S.game.totalMs) bar.style.width = Math.max(0, Math.min(100, (deadline - Date.now()) / S.game.totalMs * 100)) + '%';
 }
 poll();
-setInterval(poll, 1500);
+setInterval(() => { if (!document.hidden) poll(); }, 1500);
 setInterval(tickBar, 300);
 </script>
 </body>

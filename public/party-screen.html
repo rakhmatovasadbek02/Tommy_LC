@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Party Screen — TommyLC</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: radial-gradient(circle at 50% 0%, #1e293b, #0b1120 70%); color: #fff; font-family: -apple-system, 'Segoe UI', Poppins, sans-serif; min-height: 100vh; overflow-x: hidden; }
+#root { padding: 3vh 4vw; min-height: 100vh; display: flex; flex-direction: column; }
+h1 { font-size: clamp(30px, 5vw, 64px); margin: 0 0 1vh; }
+h2 { font-size: clamp(22px, 3vw, 40px); margin: 0 0 1vh; }
+.sub { font-size: clamp(16px, 2vw, 28px); opacity: .8; }
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; margin-bottom: 2vh; }
+.pill { display: inline-block; padding: .4em .9em; margin: .25em; border-radius: 99px; background: rgba(255,255,255,.12); font-size: clamp(16px, 2vw, 28px); font-weight: 600; }
+.pill.dead { text-decoration: line-through; opacity: .45; }
+.pill.mafia { background: #991b1b; }
+.q { font-size: clamp(26px, 4.4vw, 60px); font-weight: 800; line-height: 1.2; margin: 1vh 0 3vh; }
+.opts { display: grid; grid-template-columns: 1fr 1fr; gap: 2vh 2vw; }
+.opt { padding: 2.2vh 1.6vw; border-radius: 16px; background: rgba(255,255,255,.1); font-size: clamp(18px, 2.8vw, 38px); font-weight: 700; position: relative; overflow: hidden; }
+.opt.right { background: #15803d; }
+.opt.dim { opacity: .45; }
+.opt .n { float: right; opacity: .9; }
+.opt .fill { position: absolute; left: 0; bottom: 0; height: 6px; background: #fbbf24; }
+.timer { height: 14px; background: rgba(255,255,255,.15); border-radius: 99px; overflow: hidden; margin: 1vh 0 2vh; }
+.timer > div { height: 100%; background: #fbbf24; transition: width .4s linear; }
+.row { display: flex; gap: 2vw; align-items: center; padding: 1.1vh 0; border-bottom: 1px solid rgba(255,255,255,.12); font-size: clamp(18px, 2.6vw, 36px); }
+.row .rk { width: 2em; font-weight: 800; color: #fbbf24; }
+.row .sc { margin-left: auto; font-weight: 800; }
+.boards { display: grid; grid-template-columns: 1fr 1fr; gap: 3vw; }
+.bgrid { display: grid; grid-template-columns: 1.4em repeat(10, 1fr); gap: 3px; }
+.bgrid span.h { font-size: clamp(9px, 1.1vw, 16px); opacity: .6; text-align: center; align-self: center; }
+.bgrid i { aspect-ratio: 1; border-radius: 4px; background: #1d4ed8; display: block; font-style: normal; text-align: center; font-size: clamp(10px, 1.4vw, 22px); line-height: 1.8; }
+.bgrid i.S { background: #94a3b8; }
+.bgrid i.X { background: #dc2626; } .bgrid i.X::after { content: '✕'; }
+.bgrid i.sunk { background: #7f1d1d; } .bgrid i.sunk::after { content: '✕'; }
+.bgrid i.o { background: #475569; } .bgrid i.o::after { content: '•'; opacity: .7; }
+.log { font-size: clamp(14px, 1.6vw, 22px); opacity: .85; padding: .3em 0; }
+.big { font-size: clamp(60px, 10vw, 140px); text-align: center; margin: 4vh 0 1vh; }
+.center { text-align: center; }
+.teamcol { flex: 1; background: rgba(255,255,255,.07); border-radius: 18px; padding: 2vh 2vw; }
+.two { display: flex; gap: 2vw; }
+</style>
+</head>
+<body>
+<div id="root"><h1>Loading…</h1></div>
+<script src="shared.js"></script>
+<script>
+requireAuth();
+const e = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let S = null, deadline = 0, lastHtml = '';
+const LET = 'ABCDEFGHIJ';
+
+async function poll() {
+  try { S = await apiGet('/api/party/screen'); const g = S.game; deadline = g && g.msLeft != null ? Date.now() + g.msLeft : 0; render(); }
+  catch (err) { document.getElementById('root').innerHTML = `<h1>${e(err.message)}</h1>`; }
+}
+const board = rows => '<div class="bgrid"><span></span>' + [...LET].map(l => `<span class="h">${l}</span>`).join('') +
+  rows.map((row, r) => `<span class="h">${r + 1}</span>` + [...row].map(ch => `<i class="${ch === '#' ? 'sunk' : ch === '.' ? '' : ch}"></i>`).join('')).join('') + '</div>';
+const rank = b => b.map(r => `<div class="row"><span class="rk">${r.rank}</span><span>${e(r.name)}</span><span class="sc">${r.score}</span></div>`).join('');
+const bar = '<div class="timer"><div id="bar"></div></div>';
+
+function quiz(g) {
+  if (g.phase === 'lobby') return `<h1>🧠 Quiz</h1><div class="sub">Open the Party tab on your phone and tap “Join the quiz” — ${g.playerCount} joined</div><div style="margin-top:3vh">${(g.players || []).map(n => `<span class="pill">${e(n)}</span>`).join('')}</div>`;
+  if (g.phase === 'finished') return `<h1>🏆 Final scores</h1>${rank(g.board)}`;
+  const rev = g.phase === 'reveal', q = g.question, total = Math.max(1, g.counts ? g.counts.reduce((a, b) => a + b, 0) : 1);
+  return `<div class="top"><span class="sub">Question ${g.qIndex + 1} / ${g.qTotal}</span><span class="sub">${rev ? '' : g.answered + ' / ' + g.playerCount + ' answered'}</span></div>${rev ? '' : bar}
+    <div class="q">${e(q.q)}</div><div class="opts">${q.options.map((o, i) => `<div class="opt ${rev ? (i === g.correct ? 'right' : 'dim') : ''}">${'ABCD'[i]}. ${e(o)}${rev ? `<span class="n">${g.counts[i]}</span><div class="fill" style="width:${g.counts[i] / total * 100}%"></div>` : ''}</div>`).join('')}</div>
+    ${rev ? `<h2 style="margin-top:3vh">Leaderboard</h2>${rank(g.board)}` : ''}`;
+}
+function mafia(g) {
+  if (g.phase === 'lobby') return `<h1>🔪 Mafia</h1><div class="sub">Join from the Party tab — ${g.playerCount} players</div><div style="margin-top:3vh">${(g.players || []).map(n => `<span class="pill">${e(n)}</span>`).join('')}</div>`;
+  const ph = { night: ['🌙', 'Night — everyone close your eyes'], day: ['☀️', 'Day — discuss!'], vote: ['🗳️', 'Vote!'], over: ['🏁', g.winner === 'town' ? 'The town wins!' : 'The mafia wins!'] }[g.phase];
+  return `<div class="big">${ph[0]}</div><h1 class="center">${ph[1]}</h1><div class="sub center">Round ${g.round}</div>
+    <div class="center" style="margin:3vh 0">${g.players.map(p => `<span class="pill ${p.alive ? '' : 'dead'} ${p.role === 'mafia' ? 'mafia' : ''}">${e(p.name)}${p.role ? ' · ' + e(p.role) : ''}</span>`).join('')}</div>
+    ${g.log.slice().reverse().slice(0, 4).map(l => `<div class="log center">${e(l.text)}</div>`).join('')}`;
+}
+function battle(g) {
+  const A = g.teams.A, B = g.teams.B;
+  if (g.phase === 'lobby') return `<h1>⚓ Sea Battle</h1><div class="sub">Pick a team in the Party tab</div><div class="two" style="margin-top:3vh">${['A', 'B'].map(t => `<div class="teamcol"><h2>${e(g.teams[t].name)} (${g.teams[t].count})</h2>${g.teams[t].names.map(n => `<span class="pill">${e(n)}</span>`).join('')}</div>`).join('')}</div>`;
+  if (g.phase === 'placement') return `<h1>⚓ Place your ships!</h1><div class="two" style="margin-top:3vh"><div class="teamcol center"><h2>${e(A.name)}</h2><div class="big" style="margin:0">${A.ready ? '✅' : '⏳'}</div></div><div class="teamcol center"><h2>${e(B.name)}</h2><div class="big" style="margin:0">${B.ready ? '✅' : '⏳'}</div></div></div>`;
+  let h = `<div class="top"><h2 style="margin:0">⚓ ${e(A.name)} <b>${A.sunkEnemy}</b> — <b>${B.sunkEnemy}</b> ${e(B.name)}</h2><span class="sub">${g.phase === 'over' ? '' : 'Question ' + (g.qIndex + 1) + ' / ' + g.qTotal}</span></div>`;
+  if (g.phase === 'over') h += `<div class="big" style="margin:0">${g.winner === 'draw' ? '🤝' : '🏆'}</div><h1 class="center">${g.winner === 'draw' ? 'Draw!' : e(g.teams[g.winner].name) + ' wins!'}</h1>`;
+  if (g.phase === 'question') h += `${bar}<div class="q">${e(g.question.q)}</div><div class="opts">${g.question.options.map((o, i) => `<div class="opt">${'ABCD'[i]}. ${e(o)}</div>`).join('')}</div><div class="sub" style="margin-top:2vh">${g.answered} / ${g.playerCount} answered</div>`;
+  else {
+    if (g.phase === 'fire') h += bar + `<div class="sub center">🎯 Shots — ${e(A.name)}: ${A.shotsLeft} · ${e(B.name)}: ${B.shotsLeft}</div>`;
+    if (g.phase === 'result') h += `<div class="sub center">Correct answer: <b>${e(g.question.options[g.correct])}</b> · ${e(A.name)} +${Math.min(3, A.earned)} shots · ${e(B.name)} +${Math.min(3, B.earned)} shots</div>`;
+    h += `<div class="boards" style="margin-top:2vh"><div><h2>${e(A.name)} fleet</h2>${board(g.boards.A)}</div><div><h2>${e(B.name)} fleet</h2>${board(g.boards.B)}</div></div>`;
+    h += g.log.slice().reverse().slice(0, 4).map(l => `<div class="log">${e(l.text)}</div>`).join('');
+  }
+  return h;
+}
+function render() {
+  const g = S.game, i = S.info;
+  let html;
+  if (!g) html = `<div class="big">🎉</div><h1 class="center">${e(i.title || 'New Year Party')}</h1><div class="sub center">${e([i.date, i.time, i.place].filter(Boolean).join(' · '))}</div><div class="sub center" style="margin-top:2vh">${S.goingCount} students going</div>`;
+  else html = g.type === 'quiz' ? quiz(g) : g.type === 'battle' ? battle(g) : mafia(g);
+  if (html !== lastHtml) { lastHtml = html; document.getElementById('root').innerHTML = html; }
+  tick();
+}
+function tick() { const b = document.getElementById('bar'); if (b && S.game && S.game.totalMs) b.style.width = Math.max(0, Math.min(100, (deadline - Date.now()) / S.game.totalMs * 100)) + '%'; }
+poll(); setInterval(poll, 1000); setInterval(tick, 300);
+</script>
+</body>
+</html>

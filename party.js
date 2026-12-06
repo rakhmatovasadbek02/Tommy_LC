@@ -1,4 +1,4 @@
-// New Year party: RSVP + live games (Quiz, Mafia).
+// New Year party: RSVP + live games (Quiz, Mafia, Sea Battle).
 // Game state lives in memory (one party, one game at a time, short-lived); RSVPs, the
 // party details and the quiz questions are persisted. Students poll GET /api/student/party
 // every ~1.5s; staff drive the game from party.html. Phase changes that depend on time
@@ -85,10 +85,11 @@ module.exports = function (app, pool) {
   /* ───────── MAFIA ───────── */
   const alive = g => [...g.players.entries()].filter(([, p]) => p.alive);
   const aliveByRole = (g, r) => alive(g).filter(([, p]) => p.role === r);
-  function mafiaNew(players) {
+  function mafiaNew(players, count) {
     const ids = shuffle([...players.keys()]);
     const n = ids.length;
-    const mafiaN = Math.max(1, Math.floor(n / 4));
+    const maxM = Math.max(1, Math.ceil(n / 2) - 1);
+    const mafiaN = count ? Math.min(maxM, Math.max(1, Number(count))) : Math.max(1, Math.floor(n / 4));
     const roles = {};
     ids.forEach((id, i) => {
       roles[id] = i < mafiaN ? 'mafia' : i === mafiaN ? 'doctor' : (i === mafiaN + 1 && n >= 6) ? 'detective' : 'civilian';
@@ -185,31 +186,186 @@ module.exports = function (app, pool) {
     }
     if (isHost && g.phase === 'night') v.nightProgress = { kills: Object.keys(g.night.kills).length, save: !!g.night.save, check: !!g.night.check };
     if (isHost && g.phase === 'vote') v.voted = Object.keys(g.votes).length;
+    v.mafiaCount = g.mafiaCount;
+    return v;
+  }
+
+
+  /* ───────── SEA BATTLE (2 teams, quiz answers earn shots) ───────── */
+  const N = 10, FLEET = [5, 4, 3, 3, 2], SHOT_CAP = 3, FIRE_SECONDS = 30;
+  const TEAM_NAME = { A: 'Red 🔴', B: 'Blue 🔵' }, OTHER = { A: 'B', B: 'A' };
+  const ck = (r, c) => r + ',' + c;
+  const coord = (r, c) => String.fromCharCode(65 + c) + (r + 1);
+  const shipCells = s => { const o = []; for (let i = 0; i < s.len; i++) o.push(s.h ? [s.r, s.c + i] : [s.r + i, s.c]); return o; };
+  function validFleet(ships) {
+    if (!Array.isArray(ships) || ships.length !== FLEET.length) return null;
+    if (ships.map(s => Number(s.len)).sort((a, b) => b - a).join() !== FLEET.join()) return null;
+    const used = new Set(), out = [];
+    for (const s of ships) {
+      const sh = { len: Number(s.len), r: Number(s.r), c: Number(s.c), h: !!s.h };
+      for (const [r, c] of shipCells(sh)) {
+        if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || c < 0 || r >= N || c >= N || used.has(ck(r, c))) return null;
+        used.add(ck(r, c));
+      }
+      out.push({ ...sh, cells: shipCells(sh) });
+    }
+    return out;
+  }
+  function randomFleet() {
+    for (;;) {
+      const used = new Set(), out = []; let ok = true;
+      for (const len of FLEET) {
+        let placed = false;
+        for (let t = 0; t < 300 && !placed; t++) {
+          const h = Math.random() < .5;
+          const sh = { len, h, r: Math.floor(Math.random() * (h ? N : N - len + 1)), c: Math.floor(Math.random() * (h ? N - len + 1 : N)) };
+          const cells = shipCells(sh);
+          if (cells.some(([a, b]) => used.has(ck(a, b)))) continue;
+          cells.forEach(([a, b]) => used.add(ck(a, b))); out.push({ ...sh, cells }); placed = true;
+        }
+        if (!placed) { ok = false; break; }
+      }
+      if (ok) return out;
+    }
+  }
+  const newTeam = () => ({ members: new Map(), ships: null, ready: false, incoming: {}, shotsLeft: 0, earned: 0 });
+  const isSunk = (t, ship) => ship.cells.every(([r, c]) => t.incoming[ck(r, c)] === 'hit');
+  const sunkCount = t => (t.ships || []).filter(s => isSunk(t, s)).length;
+  const hitCount = t => Object.values(t.incoming).filter(v => v === 'hit').length;
+  const teamOf = (g, sid) => g.teams.A.members.has(sid) ? 'A' : g.teams.B.members.has(sid) ? 'B' : null;
+  const bAllPlayers = g => g.teams.A.members.size + g.teams.B.members.size;
+
+  function battleStartQuestion(g) {
+    g.phase = 'question'; g.startedAt = Date.now(); g.endsAt = g.startedAt + QUESTION_SECONDS * 1000; g.answers[g.qi] = {};
+  }
+  function battleToFire(g) {
+    const q = g.questions[g.qi], a = g.answers[g.qi] || {};
+    for (const t of ['A', 'B']) {
+      const n = [...g.teams[t].members.keys()].filter(id => a[id] && a[id].choice === q.correct).length;
+      g.teams[t].earned = n; g.teams[t].shotsLeft = Math.min(SHOT_CAP, n);
+    }
+    pushB(g, `Question ${g.qi + 1}: ${TEAM_NAME.A} earned ${g.teams.A.shotsLeft} shot(s), ${TEAM_NAME.B} earned ${g.teams.B.shotsLeft}.`);
+    g.phase = 'fire'; g.fireEnds = Date.now() + FIRE_SECONDS * 1000;
+  }
+  function pushB(g, text) { g.log.push({ text }); }
+  function battleFinish(g) {
+    g.phase = 'over';
+    const a = sunkCount(g.teams.B), b = sunkCount(g.teams.A); // ships each team has sunk
+    const ha = hitCount(g.teams.B), hb = hitCount(g.teams.A);
+    g.winner = a !== b ? (a > b ? 'A' : 'B') : ha !== hb ? (ha > hb ? 'A' : 'B') : 'draw';
+    pushB(g, g.winner === 'draw' ? 'The battle ends in a draw!' : `${TEAM_NAME[g.winner]} wins the battle!`);
+  }
+  function battleTick(g) {
+    if (g.phase === 'question') {
+      const total = bAllPlayers(g), answered = Object.keys(g.answers[g.qi] || {}).length;
+      if (Date.now() >= g.endsAt || (total && answered >= total)) battleToFire(g);
+    }
+    if (g.phase === 'fire' && (Date.now() >= g.fireEnds || (g.teams.A.shotsLeft === 0 && g.teams.B.shotsLeft === 0))) g.phase = 'result';
+  }
+  function battleAnswer(g, sid, choice) {
+    battleTick(g);
+    if (g.phase !== 'question' || !teamOf(g, sid)) throw new Error('Not accepting answers right now.');
+    if (g.answers[g.qi][sid]) throw new Error('Already answered.');
+    g.answers[g.qi][sid] = { choice: Number(choice) };
+    battleTick(g);
+  }
+  function battleFire(g, sid, r, c) {
+    battleTick(g);
+    const t = teamOf(g, sid);
+    if (g.phase !== 'fire' || !t) throw new Error('You can’t fire right now.');
+    const me = g.teams[t], en = g.teams[OTHER[t]];
+    if (me.shotsLeft <= 0) throw new Error('Your team has no shots left.');
+    if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || c < 0 || r >= N || c >= N) throw new Error('Bad cell.');
+    if (en.incoming[ck(r, c)]) throw new Error('Already fired there.');
+    const ship = en.ships.find(s => s.cells.some(([a, b]) => a === r && b === c));
+    en.incoming[ck(r, c)] = ship ? 'hit' : 'miss'; me.shotsLeft--;
+    let msg = `${TEAM_NAME[t]} fired at ${coord(r, c)} — ${ship ? 'HIT' : 'miss'}`;
+    if (ship && isSunk(en, ship)) msg += `, and sank a ${ship.len}-cell ship!`;
+    pushB(g, msg);
+    if (en.ships.every(s => isSunk(en, s))) { g.phase = 'over'; g.winner = t; pushB(g, `${TEAM_NAME[t]} destroyed the whole fleet and wins!`); }
+    else battleTick(g);
+  }
+  function battleGrids(t, reveal) {
+    const own = [], seen = [];
+    const at = {}; (t.ships || []).forEach(s => s.cells.forEach(([r, c]) => at[ck(r, c)] = s));
+    for (let r = 0; r < N; r++) {
+      let o = '', e = '';
+      for (let c = 0; c < N; c++) {
+        const k = ck(r, c), inc = t.incoming[k], sh = at[k];
+        o += sh ? (inc === 'hit' ? 'X' : 'S') : (inc === 'miss' ? 'o' : '.');
+        e += inc === 'miss' ? 'o' : inc === 'hit' ? (isSunk(t, sh) ? '#' : 'X') : (reveal && sh ? 'S' : '.');
+      }
+      own.push(o); seen.push(e);
+    }
+    return { own, seen };
+  }
+  function battleView(g, sid, screen) {
+    battleTick(g);
+    const my = sid ? teamOf(g, sid) : null;
+    const v = { type: 'battle', phase: g.phase, joined: !!my, myTeam: my, playerCount: bAllPlayers(g), qIndex: g.qi, qTotal: g.questions.length,
+      winner: g.winner || null, log: g.log.slice(-8), N, fleet: FLEET,
+      teams: {} };
+    for (const t of ['A', 'B']) {
+      const T = g.teams[t];
+      v.teams[t] = { name: TEAM_NAME[t], count: T.members.size, ready: T.ready, sunkEnemy: sunkCount(g.teams[OTHER[t]]), fleetSize: FLEET.length,
+        shotsLeft: T.shotsLeft, earned: T.earned };
+      if (g.phase === 'lobby' || screen) v.teams[t].names = [...T.members.values()];
+    }
+    const q = g.questions[g.qi];
+    if (g.phase === 'question') {
+      v.question = { q: q.q, options: q.options }; v.msLeft = Math.max(0, g.endsAt - Date.now()); v.totalMs = QUESTION_SECONDS * 1000;
+      v.answered = Object.keys(g.answers[g.qi]).length; v.myAnswer = sid && g.answers[g.qi][sid] ? g.answers[g.qi][sid].choice : null;
+    }
+    if (g.phase === 'fire' || g.phase === 'result') {
+      v.question = { q: q.q, options: q.options }; v.correct = q.correct;
+      v.myAnswer = sid && g.answers[g.qi][sid] ? g.answers[g.qi][sid].choice : null;
+      if (g.phase === 'fire') { v.msLeft = Math.max(0, g.fireEnds - Date.now()); v.totalMs = FIRE_SECONDS * 1000; }
+    }
+    if (g.phase === 'placement' && my) { v.myFleet = g.teams[my].ships ? g.teams[my].ships.map(({ len, r, c, h }) => ({ len, r, c, h })) : null; }
+    if (g.phase !== 'lobby' && g.phase !== 'placement') {
+      const reveal = g.phase === 'over';
+      const A = battleGrids(g.teams.A, reveal), B = battleGrids(g.teams.B, reveal);
+      if (screen) { v.boards = { A: A.seen, B: B.seen }; }
+      else if (my) { v.myBoard = (my === 'A' ? A : B).own; v.enemyBoard = (my === 'A' ? B : A).seen; v.myShots = g.teams[my].shotsLeft; }
+    }
     return v;
   }
 
   /* ───────── shared ───────── */
   function gameView(sid, isHost) {
     if (!game) return null;
-    return game.type === 'quiz' ? (quizTick(game), quizView(game, sid, isHost)) : mafiaView(game, sid, isHost);
+    if (game.type === 'quiz') { quizTick(game); return quizView(game, sid, isHost); }
+    if (game.type === 'battle') return battleView(game, sid === '__host__' ? null : sid, isHost);
+    return mafiaView(game, sid, isHost);
   }
 
   /* ───────── student routes ───────── */
+  const todayTz = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tashkent' }); // YYYY-MM-DD
+  const shortName = s => `${s.first_name || ''} ${(s.last_name || '').slice(0, 1)}${s.last_name ? '.' : ''}`.trim();
+  async function rsvpState(info, sid) {
+    const [mine, all] = await Promise.all([
+      pool.query('SELECT 1 FROM party_rsvps WHERE student_id=$1', [sid]),
+      pool.query(`SELECT s.first_name, s.last_name FROM party_rsvps r JOIN students s ON s.id=r.student_id ORDER BY r.created_at`),
+    ]);
+    const going = !!mine.rows[0], count = all.rows.length;
+    const pastDeadline = !!(info.deadline && todayTz() > info.deadline);
+    const full = !!(info.capacity && count >= info.capacity);
+    return { going, count, names: all.rows.map(shortName), closed: !going && (pastDeadline || full), closedWhy: pastDeadline ? 'deadline' : full ? 'full' : null };
+  }
   app.get('/api/student/party', async (req, res) => {
     try {
       const sid = req.student.id;
-      const [info, mine, cnt] = await Promise.all([
-        getCfg('party_info', { enabled: false }),
-        pool.query('SELECT 1 FROM party_rsvps WHERE student_id=$1', [sid]),
-        pool.query('SELECT COUNT(*)::int n FROM party_rsvps'),
-      ]);
-      res.json({ info, going: !!mine.rows[0], goingCount: cnt.rows[0].n, game: gameView(sid, false) });
+      const info = await getCfg('party_info', { enabled: false });
+      const st = await rsvpState(info, sid);
+      res.json({ info, going: st.going, goingCount: st.count, names: st.names, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/student/party/rsvp', async (req, res) => {
     try {
       const info = await getCfg('party_info', { enabled: false });
       if (!info.enabled) return res.status(400).json({ error: 'Sign-up is not open yet.' });
+      const st = await rsvpState(info, req.student.id);
+      if (st.closed) return res.status(400).json({ error: st.closedWhy === 'full' ? 'Sorry, the party is full.' : 'Sign-up has closed.' });
       await pool.query('INSERT INTO party_rsvps(student_id) VALUES($1) ON CONFLICT DO NOTHING', [req.student.id]);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -218,18 +374,50 @@ module.exports = function (app, pool) {
     try { await pool.query('DELETE FROM party_rsvps WHERE student_id=$1', [req.student.id]); res.json({ ok: true }); }
     catch (e) { res.status(500).json({ error: e.message }); }
   });
-  app.post('/api/student/party/join', (req, res) => {
-    if (!game || game.phase !== 'lobby') return res.status(400).json({ error: 'No game is open to join.' });
-    const name = nameOf(req.student);
-    game.players.set(req.student.id, name);
-    res.json({ ok: true });
+  app.post('/api/student/party/join', async (req, res) => {
+    try {
+      if (!game || game.phase !== 'lobby') return res.status(400).json({ error: 'No game is open to join.' });
+      const ok = await pool.query('SELECT 1 FROM party_rsvps WHERE student_id=$1', [req.student.id]);
+      if (!ok.rows[0]) return res.status(403).json({ error: 'Only students who signed up for the party can play.' });
+      const name = nameOf(req.student), sid = req.student.id;
+      if (game.type === 'battle') {
+        const t = req.body && req.body.team;
+        if (t !== 'A' && t !== 'B') return res.status(400).json({ error: 'Pick a team.' });
+        game.teams.A.members.delete(sid); game.teams.B.members.delete(sid); game.teams[t].members.set(sid, name);
+      } else game.players.set(sid, name);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/student/party/answer', (req, res) => {
-    try { if (!game || game.type !== 'quiz') throw new Error('No quiz running.'); quizAnswer(game, req.student.id, req.body.choice); res.json({ ok: true }); }
+    try {
+      if (!game || (game.type !== 'quiz' && game.type !== 'battle')) throw new Error('No quiz running.');
+      (game.type === 'quiz' ? quizAnswer : battleAnswer)(game, req.student.id, req.body.choice); res.json({ ok: true });
+    }
     catch (e) { res.status(400).json({ error: e.message }); }
   });
   app.post('/api/student/party/act', (req, res) => {
     try { if (!game || game.type !== 'mafia') throw new Error('No game running.'); mafiaAct(game, req.student.id, String(req.body.target)); res.json({ ok: true }); }
+    catch (e) { res.status(400).json({ error: e.message }); }
+  });
+
+  const battleTeamOf = req => { if (!game || game.type !== 'battle') throw new Error('No battle running.'); const t = teamOf(game, req.student.id); if (!t) throw new Error('You are not on a team.'); return t; };
+  app.post('/api/student/party/battle/place', (req, res) => {
+    try {
+      const t = battleTeamOf(req); if (game.phase !== 'placement') throw new Error('Placement is over.');
+      if (game.teams[t].ready) throw new Error('Your team is already ready.');
+      const fleet = validFleet(req.body.ships); if (!fleet) throw new Error('Invalid fleet — ships must fit the grid and not overlap.');
+      game.teams[t].ships = fleet; res.json({ ok: true });
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+  app.post('/api/student/party/battle/ready', (req, res) => {
+    try {
+      const t = battleTeamOf(req); if (game.phase !== 'placement') throw new Error('Placement is over.');
+      if (!game.teams[t].ships) throw new Error('Place all your ships first.');
+      game.teams[t].ready = true; res.json({ ok: true });
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+  app.post('/api/student/party/battle/fire', (req, res) => {
+    try { battleTeamOf(req); battleFire(game, req.student.id, Number(req.body.r), Number(req.body.c)); res.json({ ok: true }); }
     catch (e) { res.status(400).json({ error: e.message }); }
   });
 
@@ -250,7 +438,8 @@ module.exports = function (app, pool) {
     try {
       const b = req.body || {};
       await setCfg('party_info', { enabled: !!b.enabled, title: String(b.title || '').slice(0, 120), date: String(b.date || ''),
-        time: String(b.time || ''), place: String(b.place || '').slice(0, 200), note: String(b.note || '').slice(0, 500) });
+        time: String(b.time || ''), place: String(b.place || '').slice(0, 200), note: String(b.note || '').slice(0, 500),
+        capacity: Math.max(0, parseInt(b.capacity, 10) || 0), deadline: /^\d{4}-\d{2}-\d{2}$/.test(b.deadline || '') ? b.deadline : '' });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
@@ -273,7 +462,10 @@ module.exports = function (app, pool) {
         const questions = await getCfg('party_quiz', DEFAULT_QUIZ);
         game = { type: 'quiz', phase: 'lobby', players: new Map(), questions, qi: 0, answers: [], scores: {} };
       } else if (type === 'mafia') {
-        game = { type: 'mafia', phase: 'lobby', players: new Map(), round: 1, log: [], private: {}, votes: {}, night: null, winner: null };
+        game = { type: 'mafia', phase: 'lobby', mafiaCount: null, players: new Map(), round: 1, log: [], private: {}, votes: {}, night: null, winner: null };
+      } else if (type === 'battle') {
+        const questions = await getCfg('party_quiz', DEFAULT_QUIZ);
+        game = { type: 'battle', phase: 'lobby', teams: { A: newTeam(), B: newTeam() }, questions, qi: 0, answers: [], log: [], winner: null };
       } else return res.status(400).json({ error: 'Unknown game.' });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -287,11 +479,23 @@ module.exports = function (app, pool) {
         else if (g.phase === 'question') g.phase = 'reveal';
         else if (g.phase === 'reveal') { if (g.qi + 1 >= g.questions.length) g.phase = 'finished'; else { g.qi++; quizStartQuestion(g); } }
         else throw new Error('The quiz is finished.');
+      } else if (g.type === 'battle') {
+        battleTick(g);
+        if (g.phase === 'lobby') {
+          if (!g.teams.A.members.size || !g.teams.B.members.size) throw new Error('Both teams need at least one player.');
+          g.phase = 'placement'; pushB(g, 'Place your ships!');
+        } else if (g.phase === 'placement') {
+          for (const t of ['A', 'B']) if (!g.teams[t].ready) { if (!g.teams[t].ships) g.teams[t].ships = randomFleet(); g.teams[t].ready = true; }
+          battleStartQuestion(g);
+        } else if (g.phase === 'question') battleToFire(g);
+        else if (g.phase === 'fire') g.phase = 'result';
+        else if (g.phase === 'result') { if (g.qi + 1 >= g.questions.length) battleFinish(g); else { g.qi++; battleStartQuestion(g); } }
+        else throw new Error('The battle is over.');
       } else {
         mafiaTick(g);
         if (g.phase === 'lobby') {
           if (g.players.size < 4) throw new Error('Mafia needs at least 4 players.');
-          g.players = mafiaNew(g.players); pushLog(g, 'The game begins. Night falls…'); startNight(g);
+          g.players = mafiaNew(g.players, g.mafiaCount); pushLog(g, 'The game begins. Night falls…'); startNight(g);
         } else if (g.phase === 'night') resolveNight(g);
         else if (g.phase === 'day') { g.phase = 'vote'; g.votes = {}; pushLog(g, 'Time to vote.'); }
         else if (g.phase === 'vote') resolveVote(g);
@@ -299,6 +503,17 @@ module.exports = function (app, pool) {
       }
       res.json({ ok: true });
     } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+  app.post('/api/party/game/config', (req, res) => {
+    if (!game || game.type !== 'mafia' || game.phase !== 'lobby') return res.status(400).json({ error: 'Only available in the Mafia lobby.' });
+    const n = parseInt(req.body.mafiaCount, 10); game.mafiaCount = n > 0 ? n : null; res.json({ ok: true });
+  });
+  // Big-screen (projector) view — staff-authenticated like the rest of /api/party/*, no hidden roles.
+  app.get('/api/party/screen', async (req, res) => {
+    try {
+      const [info, c] = await Promise.all([getCfg('party_info', { enabled: false }), pool.query('SELECT COUNT(*)::int n FROM party_rsvps')]);
+      res.json({ info, goingCount: c.rows[0].n, game: game ? gameView('__screen__', game.type !== 'mafia') : null }); // mafia: never reveal living roles
+    } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/party/game/close', (req, res) => { game = null; res.json({ ok: true }); });
 };
