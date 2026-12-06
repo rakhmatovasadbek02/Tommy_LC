@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="student-shared.css">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
+#content > * { animation: none; } /* page re-renders every poll — no fade-in replay */
 .pt-hero { text-align: center; padding: 26px 18px; background: linear-gradient(135deg, var(--accent), var(--accent-dark)); color: #fff; border-radius: 18px; margin-bottom: 16px; }
 .pt-hero h1 { font-size: 20px; margin: 6px 0 4px; }
 .pt-hero p { font-size: 13px; opacity: .92; margin: 2px 0; }
@@ -51,7 +52,7 @@
 spRequireAuth();
 spRenderHeader('party');
 
-let S = null, busy = false, deadline = 0;
+let lastHtml = '', S = null, busy = false, deadline = 0;
 const e = spEscapeHtml;
 const ROLE_INFO = {
   mafia: ['🔪', 'Eliminate the town without being caught. At night, pick a victim.'],
@@ -141,8 +142,8 @@ function render() {
   let html = '';
   if (g) html += g.type === 'quiz' ? quizHtml(g) : mafiaHtml(g);
   html += partyCard();
-  document.getElementById('content').className = '';
-  document.getElementById('content').innerHTML = html;
+  const el = document.getElementById('content');
+  if (html !== lastHtml) { lastHtml = html; el.className = ''; el.innerHTML = html; }
   tickBar();
 }
 function tickBar() {
