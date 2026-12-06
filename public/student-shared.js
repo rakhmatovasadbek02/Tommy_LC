@@ -481,7 +481,18 @@ function spToast(message, type) {
 // bottom tab bar — the app's primary section navigation — into #spTabbar, if present.
 // Split in two (rather than one combined header) to match the "Tommy LC Student App"
 // design: a slim brand bar up top, navigation as an app-style tab bar at the bottom.
-function spRenderHeader(activeKey) {
+// The Party tab only appears once the party is switched on (sign-up open) or a game is live.
+// The flag is cached so the tab bar renders instantly; spRefreshPartyFlag re-checks it.
+function spPartyOn() { try { return localStorage.getItem('lc_party_on') === '1'; } catch { return false; } }
+async function spRefreshPartyFlag(activeKey) {
+  try {
+    const d = await spGet('/api/student/party');
+    const on = !!(d.info && d.info.enabled) || !!d.game;
+    if (on !== spPartyOn()) { try { localStorage.setItem('lc_party_on', on ? '1' : '0'); } catch {} spRenderHeader(activeKey, true); }
+  } catch {}
+}
+function spRenderHeader(activeKey, noRefresh) {
+  if (!noRefresh) setTimeout(() => spRefreshPartyFlag(activeKey), 0);
   const top = document.getElementById('spHeader');
   if (top) {
     const s = spGetSession();
@@ -507,6 +518,7 @@ function spRenderHeader(activeKey) {
       { key: 'profile', href: 'student-account.html', icon: 'fa-user', label: 'Profile' },
       { key: 'vocab', href: 'student-vocab.html', icon: 'fa-lightbulb', label: 'Vocab' },
       { key: 'support', href: 'student-support.html', icon: 'fa-comments', label: 'Support' },
+      ...(spPartyOn() ? [{ key: 'party', href: 'student-party.html', icon: 'fa-champagne-glasses', label: 'Party' }] : []),
     ];
     tabs.innerHTML = `
       <div class="sp-tabbar-inner">

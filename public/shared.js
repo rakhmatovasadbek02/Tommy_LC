@@ -555,6 +555,7 @@ function renderSidebar(activePage) {
    { feature:'groups',    href:'groups.html',     iconKey:'groups',    label:'Groups'     },
    { feature:'payments',  href:'finance.html',    iconKey:'payments',  label:'Finance'    },
    { feature:'statistics', href:'statistics.html', iconKey:'statistics', label:'Statistics' },
+   { feature:'students', href:'party.html', iconKey:'students', label:'Party 🎉', page:'party' },
    // Staff, Archived, Actions, and Feedback now live as tabs on control.html
    // (see control.html) — one combined row, visible to anyone with at least one of those.
    { feature:'_control', href:'control.html', iconKey:'control', label:'Control' },
@@ -577,7 +578,7 @@ function renderSidebar(activePage) {
        return !r.some(x => x === 'Head Admin' || x === 'Admin');
      })
      .map(item => {
-       const isActive = item.feature === activePage
+       const isActive = (item.page ? item.page === activePage : item.feature === activePage)
          || (item.feature === '_students_or_vocab' && activePage === 'students')
          || (item.feature === '_control' && activePage === 'control');
        return `<a href="${item.href}" class="nav-link${isActive?' active':''}"><span class="icon">${NAV_ICONS[item.iconKey]||''}</span><span class="label">${esc(item.label)}</span></a>`;

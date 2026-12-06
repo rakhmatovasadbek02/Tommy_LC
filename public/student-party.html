@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="light only">
+<title>Party — Tommy LC Student Portal</title>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+<link rel="stylesheet" href="student-shared.css">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+.pt-hero { text-align: center; padding: 26px 18px; background: linear-gradient(135deg, var(--accent), var(--accent-dark)); color: #fff; border-radius: 18px; margin-bottom: 16px; }
+.pt-hero h1 { font-size: 20px; margin: 6px 0 4px; }
+.pt-hero p { font-size: 13px; opacity: .92; margin: 2px 0; }
+.pt-emoji { font-size: 40px; }
+.pt-btn { width: 100%; padding: 15px; font-size: 15px; margin-top: 12px; }
+.pt-opt { display: block; width: 100%; text-align: left; padding: 15px 16px; margin-bottom: 10px; border-radius: 12px; border: 2px solid var(--border); background: var(--surface); font: 600 14px 'Poppins', sans-serif; color: var(--text-primary); cursor: pointer; }
+.pt-opt:active { transform: scale(.98); }
+.pt-opt.picked { border-color: var(--accent); background: var(--accent-light); }
+.pt-opt.right { border-color: #16a34a; background: #dcfce7; }
+.pt-opt.wrong { border-color: #dc2626; background: #fee2e2; }
+.pt-opt .cnt { float: right; font-weight: 700; opacity: .7; }
+.pt-timer { height: 8px; background: var(--border); border-radius: 99px; overflow: hidden; margin: 10px 0 16px; }
+.pt-timer > div { height: 100%; background: var(--accent); transition: width .4s linear; }
+.pt-q { font-size: 17px; font-weight: 700; line-height: 1.35; margin: 6px 0; }
+.pt-meta { font-size: 12px; color: var(--text-secondary); display: flex; justify-content: space-between; }
+.pt-board { margin-top: 10px; }
+.pt-row { display: flex; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.pt-row:last-child { border-bottom: none; }
+.pt-rank { width: 26px; font-weight: 800; color: var(--accent); }
+.pt-score { margin-left: auto; font-weight: 700; }
+.pt-role { text-align: center; padding: 22px 10px; border-radius: 16px; background: var(--accent-light); margin-bottom: 14px; }
+.pt-role .big { font-size: 46px; }
+.pt-role h2 { margin: 4px 0; font-size: 22px; text-transform: capitalize; }
+.pt-role p { font-size: 12.5px; color: var(--text-secondary); margin: 0; }
+.pt-pl { display: inline-block; padding: 5px 11px; border-radius: 99px; background: var(--accent-light); font-size: 12.5px; font-weight: 600; margin: 3px 3px 0 0; }
+.pt-pl.dead { text-decoration: line-through; opacity: .5; background: var(--border); }
+.pt-log { font-size: 12.5px; color: var(--text-secondary); padding: 5px 0; border-bottom: 1px dashed var(--border); }
+.pt-priv { background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 8px 12px; font-size: 13px; margin-bottom: 8px; font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="spHeader"></div>
+<div class="sp-main">
+  <div id="content" class="sp-loading">Loading…</div>
+</div>
+<div id="spTabbar" class="sp-tabbar"></div>
+<script src="student-shared.js"></script>
+<script>
+spRequireAuth();
+spRenderHeader('party');
+
+let S = null, busy = false, deadline = 0;
+const e = spEscapeHtml;
+const ROLE_INFO = {
+  mafia: ['🔪', 'Eliminate the town without being caught. At night, pick a victim.'],
+  doctor: ['🩺', 'Each night, pick one player to protect from the mafia.'],
+  detective: ['🕵️', 'Each night, check whether one player is mafia.'],
+  civilian: ['🙂', 'Find the mafia. Discuss, then vote them out.'],
+};
+
+async function poll() {
+  if (busy) return;
+  try { S = await spGet('/api/student/party'); deadline = S.game && S.game.msLeft != null ? Date.now() + S.game.msLeft : 0; render(); }
+  catch (err) { document.getElementById('content').innerHTML = `<div class="sp-banner red">${e(err.message)}</div>`; }
+}
+async function act(fn) {
+  busy = true;
+  try { await fn(); } catch (err) { spToast(err.message, 'error'); }
+  busy = false; poll();
+}
+const rsvp = going => act(() => going ? spPost('/api/student/party/rsvp') : spDelete('/api/student/party/rsvp'));
+const join = () => act(() => spPost('/api/student/party/join'));
+const answer = c => act(() => spPost('/api/student/party/answer', { choice: c }));
+const doAct = t => act(() => spPost('/api/student/party/act', { target: t }));
+
+function partyCard() {
+  const i = S.info;
+  if (!i.enabled) return `<div class="sp-card"><div style="text-align:center;padding:18px 0;color:var(--text-secondary)"><div class="pt-emoji">🎉</div>The New Year party isn’t open yet. Check back soon!</div></div>`;
+  const when = [i.date ? new Date(i.date + 'T00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : '', i.time].filter(Boolean).join(' · ');
+  return `<div class="pt-hero"><div class="pt-emoji">🎉</div><h1>${e(i.title || 'New Year Party')}</h1>
+      ${when ? `<p><i class="fas fa-calendar"></i> ${e(when)}</p>` : ''}${i.place ? `<p><i class="fas fa-location-dot"></i> ${e(i.place)}</p>` : ''}
+      ${i.note ? `<p>${e(i.note)}</p>` : ''}<p style="margin-top:8px">${S.goingCount} student${S.goingCount === 1 ? '' : 's'} going</p></div>
+    ${S.going
+      ? `<div class="sp-banner amber" style="background:#dcfce7;color:#166534;border-color:#bbf7d0"><i class="fas fa-circle-check"></i> You’re going! See you there.</div>
+         <button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>`
+      : `<button class="sp-btn sp-btn-primary pt-btn" onclick="rsvp(true)">🎟️ I’m coming to the party</button>`}`;
+}
+
+function quizHtml(g) {
+  if (!g.joined) return g.phase === 'lobby'
+    ? `<div class="sp-card"><div class="sp-card-title">🧠 Quiz is open</div><p style="font-size:13px">${g.playerCount} player(s) waiting.</p><button class="sp-btn sp-btn-primary pt-btn" onclick="join()">Join the quiz</button></div>`
+    : `<div class="sp-card"><div class="sp-card-title">🧠 Quiz in progress</div><p style="font-size:13px;color:var(--text-secondary)">You joined too late for this one — watch the screen!</p></div>`;
+  if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">🧠 Quiz</div><p style="font-size:14px;text-align:center;padding:14px 0">✅ You’re in! Waiting for the host to start…<br><b>${g.playerCount}</b> player(s)</p></div>`;
+  if (g.phase === 'question' || g.phase === 'reveal') {
+    const rev = g.phase === 'reveal', q = g.question;
+    const opts = q.options.map((o, i) => {
+      let cls = 'pt-opt';
+      if (rev) cls += i === g.correct ? ' right' : (i === g.myAnswer ? ' wrong' : '');
+      else if (i === g.myAnswer) cls += ' picked';
+      return `<button class="${cls}" ${rev || g.myAnswer != null ? 'disabled' : `onclick="answer(${i})"`}>${e(o)}${rev ? `<span class="cnt">${g.counts[i]}</span>` : ''}</button>`;
+    }).join('');
+    return `<div class="sp-card"><div class="pt-meta"><span>Question ${g.qIndex + 1}/${g.qTotal}</span><span>${g.myScore} pts</span></div>
+      ${rev ? '' : '<div class="pt-timer"><div id="ptBar"></div></div>'}<div class="pt-q">${e(q.q)}</div><div style="margin-top:14px">${opts}</div>
+      ${rev ? `<p style="text-align:center;font-weight:700;margin:6px 0">${g.myAnswer == null ? '⏱️ No answer' : g.myPoints ? `✅ +${g.myPoints} points` : '❌ Wrong'}</p>${boardHtml(g.board)}`
+            : (g.myAnswer != null ? '<p style="text-align:center;color:var(--text-secondary);font-size:13px">Answer locked in ✔ — waiting for the others…</p>' : '')}</div>`;
+  }
+  return `<div class="sp-card"><div class="sp-card-title">🏆 Final scores</div><p style="font-size:13px;margin:0 0 6px">Your score: <b>${g.myScore}</b></p>${boardHtml(g.board)}</div>`;
+}
+function boardHtml(b) {
+  return `<div class="pt-board">${b.map(r => `<div class="pt-row"><span class="pt-rank">${r.rank}</span><span>${e(r.name)}</span><span class="pt-score">${r.score}</span></div>`).join('')}</div>`;
+}
+
+function mafiaHtml(g) {
+  if (!g.joined) return g.phase === 'lobby'
+    ? `<div class="sp-card"><div class="sp-card-title">🔪 Mafia is open</div><p style="font-size:13px">${g.playerCount} player(s) waiting (need 4+).</p><button class="sp-btn sp-btn-primary pt-btn" onclick="join()">Join Mafia</button></div>`
+    : `<div class="sp-card"><div class="sp-card-title">🔪 Mafia in progress</div><p style="font-size:13px;color:var(--text-secondary)">The game already started — enjoy watching!</p></div>`;
+  if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">🔪 Mafia</div><p style="text-align:center;font-size:14px;padding:10px 0">✅ You’re in! Waiting for the host…</p><div>${g.players.map(n => `<span class="pt-pl">${e(n)}</span>`).join('')}</div></div>`;
+  const ri = ROLE_INFO[g.myRole] || ['', ''];
+  const phaseTxt = { night: '🌙 Night — close your eyes', day: '☀️ Day — discuss who is suspicious', vote: '🗳️ Vote someone out', over: '🏁 Game over' }[g.phase];
+  let html = `<div class="pt-role"><div class="big">${ri[0]}</div><h2>${e(g.myRole)}${g.myAlive ? '' : ' (out)'}</h2><p>${e(ri[1])}</p></div>
+    <div class="sp-card"><div class="sp-card-title">${phaseTxt} <span style="font-weight:500;text-transform:none">Round ${g.round}</span></div>`;
+  if (g.phase === 'over') html += `<p style="font-size:16px;font-weight:700;text-align:center">${g.winner === 'town' ? '🎉 The town wins!' : '🔪 The mafia wins!'}</p>`;
+  (g.private || []).forEach(p => html += `<div class="pt-priv">🕵️ ${e(p)}</div>`);
+  const a = g.action;
+  if (a) {
+    const verb = { kill: 'Choose who to eliminate', save: 'Choose who to protect', check: 'Choose who to investigate', vote: 'Vote to eliminate' }[a.kind];
+    html += `<p style="font-size:13px;font-weight:600">${verb}${a.done ? ' ✔ (you can change it)' : ''}</p>` +
+      g.players.filter(p => p.alive && !(a.kind === 'kill' && p.role === 'mafia')).map(p => `<button class="pt-opt" onclick="doAct('${e(p.id)}')">${e(p.name)}${p.id === g.me ? ' (you)' : ''}</button>`).join('') +
+      (a.kind === 'vote' ? `<button class="pt-opt" onclick="doAct('skip')">Skip vote</button>` : '');
+  } else if (g.phase === 'night' && g.myAlive) html += `<p style="text-align:center;color:var(--text-secondary);font-size:13px">😴 Sleep tight. Wait for the morning…</p>`;
+  else if (!g.myAlive && g.phase !== 'over') html += `<p style="text-align:center;color:var(--text-secondary);font-size:13px">You’re out — watch how it ends.</p>`;
+  html += `<div style="margin-top:10px">${g.players.map(p => `<span class="pt-pl${p.alive ? '' : ' dead'}">${e(p.name)}${p.role ? ' · ' + e(p.role) : ''}</span>`).join('')}</div></div>`;
+  html += `<div class="sp-card"><div class="sp-card-title">Story</div>${g.log.slice().reverse().map(l => `<div class="pt-log">${e(l.text)}</div>`).join('') || '<div class="pt-log">…</div>'}</div>`;
+  return html;
+}
+
+function render() {
+  const g = S.game;
+  let html = '';
+  if (g) html += g.type === 'quiz' ? quizHtml(g) : mafiaHtml(g);
+  html += partyCard();
+  document.getElementById('content').className = '';
+  document.getElementById('content').innerHTML = html;
+  tickBar();
+}
+function tickBar() {
+  const bar = document.getElementById('ptBar');
+  if (bar && S.game && S.game.totalMs) bar.style.width = Math.max(0, Math.min(100, (deadline - Date.now()) / S.game.totalMs * 100)) + '%';
+}
+poll();
+setInterval(poll, 1500);
+setInterval(tickBar, 300);
+</script>
+</body>
+</html>

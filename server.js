@@ -978,6 +978,7 @@ function requiredPerm(method, p) {
   if (top === 'attendance') return write ? 'groups'     : null;
   if (top === 'support')    return write ? 'support'    : null;
   if (top === 'vocab')      return write ? 'vocab'      : null;
+  if (top === 'party')      return write ? 'students'   : null;
   if (top === 'student-codes') return write ? 'students' : null;
   if (top === 'admin')      return 'finance';
   if (top === 'feedback')   return 'feedback'; // CEO-only, reads included — these are students' private complaints/suggestions
@@ -3056,6 +3057,8 @@ app.post('/api/public/student/dev-login', async (req, res) => {
     res.json({ ok: true, token: signStudentToken(id), name: 'Test Student' });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
+
+require('./party')(app, pool); // New Year party: RSVP + Quiz/Mafia games
 
 /* ══════════════════════════════════════
    STUDENT PORTAL — authenticated student-facing routes

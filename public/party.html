@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Party — TommyLC CRM</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+.pc { background:#fff; border:1px solid var(--border); border-radius:14px; padding:20px; margin-bottom:18px; }
+.pc h2 { font-size:15px; margin:0 0 14px; }
+.pf { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:12px; }
+.pf label { display:block; font-size:11px; font-weight:700; text-transform:uppercase; color:var(--muted); margin-bottom:4px; }
+.pf input, .pf textarea { width:100%; padding:9px 10px; border:1.5px solid var(--border); border-radius:8px; font:inherit; box-sizing:border-box; }
+.pb { padding:9px 16px; border:none; border-radius:8px; background:#c0392b; color:#fff; font-weight:700; cursor:pointer; font-size:13px; }
+.pb.alt { background:#fff; color:#c0392b; border:1.5px solid #c0392b; }
+.pb.big { padding:13px 22px; font-size:15px; }
+.pb:disabled { opacity:.5; }
+.pt { width:100%; border-collapse:collapse; font-size:13px; }
+.pt td, .pt th { text-align:left; padding:8px; border-bottom:1px solid var(--border); }
+.chip { display:inline-block; padding:4px 10px; border-radius:99px; background:#f7eded; font-size:12px; font-weight:600; margin:2px; }
+.chip.dead { text-decoration:line-through; opacity:.5; }
+.chip.mafia { background:#fee2e2; color:#991b1b; }
+.qrow { border:1px solid var(--border); border-radius:10px; padding:10px; margin-bottom:10px; }
+.qrow input[type=text] { width:100%; padding:7px 9px; border:1.5px solid var(--border); border-radius:6px; margin-bottom:6px; box-sizing:border-box; font:inherit; }
+.qopt { display:flex; gap:6px; align-items:center; }
+.bar { height:10px; background:#eee; border-radius:99px; overflow:hidden; margin:6px 0 12px; }
+.bar div { height:100%; background:#c0392b; }
+.log { font-size:12.5px; color:var(--muted); padding:3px 0; }
+</style>
+</head>
+<body>
+<nav class="sidebar"></nav>
+<div class="main">
+  <div class="topbar"><div class="page-title">New Year Party 🎉</div></div>
+  <div class="page-content">
+    <div class="pc"><h2>Party details & sign-up</h2>
+      <div class="pf">
+        <div><label>Title</label><input id="iTitle" placeholder="New Year Party"></div>
+        <div><label>Date</label><input id="iDate" type="date"></div>
+        <div><label>Time</label><input id="iTime" placeholder="18:00"></div>
+        <div><label>Place</label><input id="iPlace"></div>
+        <div style="grid-column:1/-1"><label>Note for students</label><textarea id="iNote" rows="2"></textarea></div>
+      </div>
+      <p style="margin:12px 0 0"><label style="font-size:13px"><input type="checkbox" id="iOn"> Sign-up open (shows the party to students)</label></p>
+      <p style="margin:12px 0 0"><button class="pb" onclick="saveInfo()">Save</button></p>
+    </div>
+
+    <div class="pc"><h2>Games</h2>
+      <div id="gameBox"></div>
+    </div>
+
+    <div class="pc"><h2>Going <span id="goCount" class="chip"></span></h2>
+      <div style="overflow-x:auto"><table class="pt"><thead><tr><th>Student</th><th>Group</th><th></th></tr></thead><tbody id="rsvps"></tbody></table></div>
+    </div>
+
+    <div class="pc"><h2>Quiz questions</h2>
+      <div id="qList"></div>
+      <button class="pb alt" onclick="addQ()">+ Add question</button>
+      <button class="pb" onclick="saveQuiz()">Save questions</button>
+      <p style="font-size:12px;color:var(--muted)">Tick the radio next to the correct answer. 20 seconds per question; faster correct answers earn more points (500–1000).</p>
+    </div>
+  </div>
+</div>
+<script src="shared.js"></script>
+<script>
+requireAuth('students');
+renderSidebar('party');
+const esc2 = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let D = null, quiz = [], typing = false;
+
+async function load(first) {
+  try {
+    D = await apiGet('/api/party/admin');
+    if (first) {
+      const i = D.info;
+      iTitle.value = i.title || ''; iDate.value = i.date || ''; iTime.value = i.time || ''; iPlace.value = i.place || ''; iNote.value = i.note || ''; iOn.checked = !!i.enabled;
+      quiz = D.quiz; renderQuiz();
+    }
+    renderRsvps(); renderGame();
+  } catch (e) { showToast(e.message, 'error'); }
+}
+async function saveInfo() {
+  try { await apiPut('/api/party/info', { title: iTitle.value, date: iDate.value, time: iTime.value, place: iPlace.value, note: iNote.value, enabled: iOn.checked }); showToast('Saved'); }
+  catch (e) { showToast(e.message, 'error'); }
+}
+function renderRsvps() {
+  goCount.textContent = D.rsvps.length;
+  rsvps.innerHTML = D.rsvps.map(r => `<tr><td>${esc2(r.name)}</td><td>${esc2(r.groups) || '—'}</td><td><button class="pb alt" onclick="rmRsvp('${esc2(r.id)}')">Remove</button></td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--muted)">Nobody yet.</td></tr>';
+}
+async function rmRsvp(id) { if (!confirm('Remove this student from the list?')) return; await apiDelete('/api/party/rsvp/' + encodeURIComponent(id)); load(); }
+
+async function gcall(path, body) { try { await apiPost('/api/party/game/' + path, body || {}); } catch (e) { showToast(e.message, 'error'); } load(); }
+function renderGame() {
+  const g = D.game, box = document.getElementById('gameBox');
+  if (!g) { box.innerHTML = `<p style="margin-top:0;font-size:13px;color:var(--muted)">Open a lobby, let students join from their phones (Party tab), then start.</p>
+    <button class="pb big" onclick="gcall('open',{type:'quiz'})">🧠 Open Quiz lobby</button> <button class="pb big" onclick="gcall('open',{type:'mafia'})">🔪 Open Mafia lobby</button>`; return; }
+  let h = `<p style="margin-top:0"><b>${g.type === 'quiz' ? '🧠 Quiz' : '🔪 Mafia'}</b> — phase: <span class="chip">${g.phase}</span> · ${g.playerCount} player(s)</p>`;
+  let btn = '';
+  if (g.type === 'quiz') {
+    if (g.phase === 'lobby') { h += (g.players || []).map(n => `<span class="chip">${esc2(n)}</span>`).join(''); btn = 'Start quiz'; }
+    else if (g.phase === 'question') { h += `<p style="font-size:17px;font-weight:700">Q${g.qIndex + 1}/${g.qTotal}: ${esc2(g.question.q)}</p><div class="bar"><div style="width:${g.msLeft / g.totalMs * 100}%"></div></div><p>${g.answered}/${g.playerCount} answered · ${Math.ceil(g.msLeft / 1000)}s</p>`; btn = 'Reveal answer now'; }
+    else if (g.phase === 'reveal') { h += `<p style="font-weight:700">Q${g.qIndex + 1}: ${esc2(g.question.q)}</p>` + g.question.options.map((o, i) => `<div>${i === g.correct ? '✅' : '▫️'} ${esc2(o)} — ${g.counts[i]}</div>`).join('') + board(g.board); btn = g.qIndex + 1 >= g.qTotal ? 'Finish — final scores' : 'Next question'; }
+    else h += board(g.board);
+  } else {
+    if (g.phase === 'lobby') { h += (g.players || []).map(n => `<span class="chip">${esc2(n)}</span>`).join(''); btn = 'Deal roles & start (night 1)'; }
+    else {
+      h += `<p>Round ${g.round}${g.winner ? ' — winner: <b>' + g.winner + '</b>' : ''}</p>` + g.players.map(p => `<span class="chip ${p.alive ? '' : 'dead'} ${p.role === 'mafia' ? 'mafia' : ''}">${esc2(p.name)} · ${p.role}</span>`).join('');
+      if (g.phase === 'night') { h += `<p style="font-size:13px">Night actions — mafia picks: ${g.nightProgress.kills}, doctor: ${g.nightProgress.save ? '✔' : '…'}, detective: ${g.nightProgress.check ? '✔' : '…'} (auto-resolves when all have acted)</p>`; btn = 'End night now'; }
+      else if (g.phase === 'day') { h += '<p style="font-size:13px">Discussion time. Press the button when ready to vote.</p>'; btn = 'Start voting'; }
+      else if (g.phase === 'vote') { h += `<p style="font-size:13px">${g.voted} voted (auto-resolves when everyone has).</p>`; btn = 'Count votes now'; }
+      h += g.log.slice().reverse().map(l => `<div class="log">${esc2(l.text)}</div>`).join('');
+    }
+  }
+  h += `<p style="margin-bottom:0">${btn ? `<button class="pb big" onclick="gcall('advance')">${btn}</button> ` : ''}<button class="pb alt" onclick="if(confirm('Close this game for everyone?'))gcall('close')">Close game</button></p>`;
+  box.innerHTML = h;
+}
+const board = b => '<table class="pt" style="margin-top:8px"><tbody>' + b.map(r => `<tr><td>${r.rank}</td><td>${esc2(r.name)}</td><td><b>${r.score}</b></td></tr>`).join('') + '</tbody></table>';
+
+function renderQuiz() {
+  qList.innerHTML = quiz.map((q, qi) => `<div class="qrow"><input type="text" placeholder="Question" value="${esc2(q.q)}" oninput="quiz[${qi}].q=this.value">
+    ${q.options.map((o, oi) => `<div class="qopt"><input type="radio" name="c${qi}" ${q.correct === oi ? 'checked' : ''} onchange="quiz[${qi}].correct=${oi}"><input type="text" placeholder="Option ${oi + 1}" value="${esc2(o)}" oninput="quiz[${qi}].options[${oi}]=this.value" style="margin:0 0 6px"></div>`).join('')}
+    <button class="pb alt" onclick="quiz.splice(${qi},1);renderQuiz()">Delete question</button></div>`).join('');
+}
+function addQ() { quiz.push({ q: '', options: ['', '', '', ''], correct: 0 }); renderQuiz(); }
+async function saveQuiz() { try { const r = await apiPut('/api/party/quiz', { questions: quiz }); showToast(r.count + ' questions saved'); } catch (e) { showToast(e.message, 'error'); } }
+
+load(true);
+setInterval(() => load(false), 2000);
+</script>
+</body>
+</html>
