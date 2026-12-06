@@ -487,7 +487,7 @@ function spPartyOn() { try { return localStorage.getItem('lc_party_on') === '1';
 async function spRefreshPartyFlag(activeKey) {
   try {
     const d = await spGet('/api/student/party');
-    const on = !!(d.info && d.info.enabled) || !!d.game;
+    const on = !!(d.info && d.info.enabled && !d.signupBefore) || !!d.game;
     if (on !== spPartyOn()) { try { localStorage.setItem('lc_party_on', on ? '1' : '0'); } catch {} spRenderHeader(activeKey, true); }
   } catch {}
 }

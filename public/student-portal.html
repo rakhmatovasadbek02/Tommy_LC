@@ -218,7 +218,7 @@ async function partyBanner() {
   try {
     const d = await spGet('/api/student/party');
     const el = document.getElementById('content');
-    if (!el || !d.info || !d.info.enabled || (d.going && !d.game) || el.querySelector('.pt-banner')) return;
+    if (!el || !d.info || !d.info.enabled || d.signupBefore || (d.going && !d.game) || el.querySelector('.pt-banner')) return;
     const a = document.createElement('a');
     a.href = 'student-party.html'; a.className = 'sp-banner pt-banner';
     a.style.cssText = 'display:block;text-decoration:none;background:linear-gradient(135deg,var(--accent),var(--accent-dark));color:#fff;font-weight:600;border:none';

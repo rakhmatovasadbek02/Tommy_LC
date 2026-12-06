@@ -41,7 +41,8 @@
         <div><label>Time</label><input id="iTime" placeholder="18:00"></div>
         <div><label>Place</label><input id="iPlace"></div>
         <div><label>Max guests (0 = no limit)</label><input id="iCap" type="number" min="0"></div>
-        <div><label>Sign-up deadline</label><input id="iDeadline" type="date"></div>
+        <div><label>Sign-up opens</label><input id="iOpens" type="date"></div>
+        <div><label>Sign-up closes (last day)</label><input id="iDeadline" type="date"></div>
         <div style="grid-column:1/-1"><label>Note for students</label><textarea id="iNote" rows="2"></textarea></div>
       </div>
       <p style="margin:12px 0 0"><label style="font-size:13px"><input type="checkbox" id="iOn"> Sign-up open (shows the party to students)</label></p>
@@ -86,14 +87,14 @@ async function load(first) {
     D = await apiGet('/api/party/admin');
     if (first) {
       const i = D.info;
-      iTitle.value = i.title || ''; iDate.value = i.date || ''; iTime.value = i.time || ''; iPlace.value = i.place || ''; iNote.value = i.note || ''; iCap.value = i.capacity || 0; iDeadline.value = i.deadline || ''; iOn.checked = !!i.enabled;
+      iTitle.value = i.title || ''; iDate.value = i.date || ''; iTime.value = i.time || ''; iPlace.value = i.place || ''; iNote.value = i.note || ''; iCap.value = i.capacity || 0; iDeadline.value = i.deadline || ''; iOpens.value = i.opensAt || ''; iOn.checked = !!i.enabled;
       quiz = D.quiz; renderQuiz();
     }
     renderRsvps(); renderGame();
   } catch (e) { showToast(e.message, 'error'); }
 }
 async function saveInfo() {
-  try { await apiPut('/api/party/info', { title: iTitle.value, date: iDate.value, time: iTime.value, place: iPlace.value, note: iNote.value, capacity: iCap.value, deadline: iDeadline.value, enabled: iOn.checked }); showToast('Saved'); }
+  try { await apiPut('/api/party/info', { title: iTitle.value, date: iDate.value, time: iTime.value, place: iPlace.value, note: iNote.value, capacity: iCap.value, deadline: iDeadline.value, opensAt: iOpens.value, enabled: iOn.checked }); showToast('Saved'); }
   catch (e) { showToast(e.message, 'error'); }
 }
 function visibleRsvps() {

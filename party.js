@@ -379,16 +379,17 @@ module.exports = function (app, pool) {
       pool.query(`SELECT s.first_name, s.last_name FROM party_rsvps r JOIN students s ON s.id=r.student_id ORDER BY r.created_at`),
     ]);
     const going = !!mine.rows[0], count = all.rows.length;
+    const before = !!(info.opensAt && todayTz() < info.opensAt);
     const pastDeadline = !!(info.deadline && todayTz() > info.deadline);
     const full = !!(info.capacity && count >= info.capacity);
-    return { going, checkedIn: !!(mine.rows[0] && mine.rows[0].checked_in_at), count, names: all.rows.map(shortName), closed: !going && (pastDeadline || full), closedWhy: pastDeadline ? 'deadline' : full ? 'full' : null };
+    return { going, checkedIn: !!(mine.rows[0] && mine.rows[0].checked_in_at), count, names: all.rows.map(shortName), before, closed: !going && (before || pastDeadline || full), closedWhy: before ? 'before' : pastDeadline ? 'deadline' : full ? 'full' : null };
   }
   app.get('/api/student/party', async (req, res) => {
     try {
       const sid = req.student.id;
       const info = await getCfg('party_info', { enabled: false });
       const st = await rsvpState(info, sid);
-      res.json({ info, eligible: Number(req.student.balance || 0) > 0, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, names: st.names, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
+      res.json({ info, signupBefore: st.before, eligible: Number(req.student.balance || 0) > 0, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, names: st.names, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/student/party/rsvp', async (req, res) => {
@@ -398,7 +399,7 @@ module.exports = function (app, pool) {
       // Only students with a positive balance may sign up (staff can still add anyone by hand).
       if (!(Number(req.student.balance || 0) > 0)) return res.status(403).json({ error: 'Sign-up is only for students with a positive balance. Please contact the office.' });
       const st = await rsvpState(info, req.student.id);
-      if (st.closed) return res.status(400).json({ error: st.closedWhy === 'full' ? 'Sorry, the party is full.' : 'Sign-up has closed.' });
+      if (st.closed) return res.status(400).json({ error: st.closedWhy === 'full' ? 'Sorry, the party is full.' : st.closedWhy === 'before' ? `Sign-up opens on ${info.opensAt}.` : 'Sign-up has closed.' });
       await pool.query('INSERT INTO party_rsvps(student_id) VALUES($1) ON CONFLICT DO NOTHING', [req.student.id]);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -481,7 +482,7 @@ module.exports = function (app, pool) {
       const b = req.body || {};
       await setCfg('party_info', { enabled: !!b.enabled, title: String(b.title || '').slice(0, 120), date: String(b.date || ''),
         time: String(b.time || ''), place: String(b.place || '').slice(0, 200), note: String(b.note || '').slice(0, 500),
-        capacity: Math.max(0, parseInt(b.capacity, 10) || 0), deadline: /^\d{4}-\d{2}-\d{2}$/.test(b.deadline || '') ? b.deadline : '' });
+        capacity: Math.max(0, parseInt(b.capacity, 10) || 0), opensAt: /^\d{4}-\d{2}-\d{2}$/.test(b.opensAt || '') ? b.opensAt : '', deadline: /^\d{4}-\d{2}-\d{2}$/.test(b.deadline || '') ? b.deadline : '' });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
