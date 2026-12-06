@@ -222,7 +222,7 @@ async function partyBanner() {
     const a = document.createElement('a');
     a.href = 'student-party.html'; a.className = 'sp-banner pt-banner';
     a.style.cssText = 'display:block;text-decoration:none;background:linear-gradient(135deg,var(--accent),var(--accent-dark));color:#fff;font-weight:600;border:none';
-    a.textContent = d.game ? '🎮 A party game is live — tap to join!' : (d.going ? '🎉 You’re going to the party!' : d.closed ? '🎉 New Year party — sign-up closed' : '🎉 New Year party sign-up is open — tap to join!');
+    a.textContent = d.game ? '🎮 A party game is live — tap to join!' : (d.going ? '🎉 You’re going to the party!' : d.closed ? '🎉 New Year party — registration closed' : '🎉 New Year party registration is open — tap to register!');
     el.insertBefore(a, el.firstChild);
   } catch {}
 }

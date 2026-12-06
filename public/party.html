@@ -34,18 +34,18 @@
 <div class="main">
   <div class="topbar"><div class="page-title">New Year Party 🎉</div></div>
   <div class="page-content">
-    <div class="pc"><h2>Party details & sign-up</h2>
+    <div class="pc"><h2>Party details & registration</h2>
       <div class="pf">
         <div><label>Title</label><input id="iTitle" placeholder="New Year Party"></div>
         <div><label>Date</label><input id="iDate" type="date"></div>
         <div><label>Time</label><input id="iTime" placeholder="18:00"></div>
         <div><label>Place</label><input id="iPlace"></div>
         <div><label>Max guests (0 = no limit)</label><input id="iCap" type="number" min="0"></div>
-        <div><label>Sign-up opens</label><input id="iOpens" type="date"></div>
-        <div><label>Sign-up closes (last day)</label><input id="iDeadline" type="date"></div>
+        <div><label>Registration opens</label><input id="iOpens" type="date"></div>
+        <div><label>Registration closes (last day)</label><input id="iDeadline" type="date"></div>
         <div style="grid-column:1/-1"><label>Note for students</label><textarea id="iNote" rows="2"></textarea></div>
       </div>
-      <p style="margin:12px 0 0"><label style="font-size:13px"><input type="checkbox" id="iOn"> Sign-up open (shows the party to students)</label></p>
+      <p style="margin:12px 0 0"><label style="font-size:13px"><input type="checkbox" id="iOn"> Registration open (shows the party to students)</label></p>
       <p style="margin:12px 0 0"><button class="pb" onclick="saveInfo()">Save</button></p>
     </div>
 
@@ -53,7 +53,7 @@
       <div id="gameBox"></div>
     </div>
 
-    <div class="pc"><h2>Sign-ups <span id="goCount" class="chip"></span> <span id="inCount" class="chip"></span>
+    <div class="pc"><h2>Registrations <span id="goCount" class="chip"></span> <span id="inCount" class="chip"></span>
         <button class="pb alt" style="float:right;font-size:12px" onclick="exportCsv()">⬇ Export CSV</button></h2>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
         <input id="fSearch" placeholder="Search name…" oninput="renderRsvps()" style="flex:1;min-width:140px;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px">
@@ -102,7 +102,7 @@ function visibleRsvps() {
   return D.rsvps.filter(r => (!q || r.name.toLowerCase().includes(q)) && (!g || (r.groups || '').split(', ').includes(g)) && (!c || (c === '1') === r.checkedIn));
 }
 function renderRsvps() {
-  goCount.textContent = D.rsvps.length + ' signed up';
+  goCount.textContent = D.rsvps.length + ' registered';
   inCount.textContent = D.rsvps.filter(r => r.checkedIn).length + ' checked in';
   const gs = [...new Set(D.rsvps.flatMap(r => (r.groups || '').split(', ').filter(Boolean)))].sort();
   if (fGroup.options.length - 1 !== gs.length) { const cur = fGroup.value; fGroup.innerHTML = '<option value="">All groups</option>' + gs.map(x => `<option>${esc2(x)}</option>`).join(''); fGroup.value = cur; }
@@ -128,11 +128,11 @@ function searchAdd() {
 async function addStudent(id) { try { await apiPost('/api/party/rsvp', { studentId: id }); addQ.value = ''; addRes.innerHTML = ''; showToast('Added'); } catch (e) { showToast(e.message, 'error'); } load(); }
 function exportCsv() {
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-  const lines = [['Name', 'Group', 'Phone', 'Signed up', 'Checked in'].map(q).join(',')].concat(visibleRsvps().map(r =>
+  const lines = [['Name', 'Group', 'Phone', 'Registered', 'Checked in'].map(q).join(',')].concat(visibleRsvps().map(r =>
     [r.name, r.groups, r.phone, new Date(r.at).toLocaleString('en-GB'), r.checkedIn ? 'Yes' : 'No'].map(q).join(',')));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
-  a.download = 'party-signups.csv'; a.click();
+  a.download = 'party-registrations.csv'; a.click();
 }
 
 async function gcall(path, body) {
@@ -142,7 +142,7 @@ function renderGame() {
   if (g && document.activeElement && document.activeElement.id === 'mCount') return; // don't clobber typing
   if (!g) { box.innerHTML = `<p style="margin-top:0;font-size:13px;color:var(--muted)">Open a lobby, let students join from their phones (Party tab), then start.</p>
     <button class="pb big" onclick="gcall('open',{type:'quiz'})">🧠 Open Quiz lobby</button> <button class="pb big" onclick="gcall('open',{type:'mafia'})">🔪 Open Mafia lobby</button> <button class="pb big" onclick="gcall('open',{type:'battle'})">⚓ Open Sea Battle lobby</button>
-    <p style="font-size:12px;color:var(--muted)">Only students who signed up can join. Battle and Quiz use the quiz questions below.</p>`; return; }
+    <p style="font-size:12px;color:var(--muted)">Only students who registered and checked in can join. Battle and Quiz use the quiz questions below.</p>`; return; }
   let h = `<p style="margin-top:0"><b>${{ quiz: '🧠 Quiz', mafia: '🔪 Mafia', battle: '⚓ Sea Battle' }[g.type]}</b> — phase: <span class="chip">${g.phase}</span> · ${g.playerCount} player(s)</p>`;
   let btn = '';
   if (g.type === 'quiz') {

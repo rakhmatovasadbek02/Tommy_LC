@@ -405,11 +405,11 @@ module.exports = function (app, pool) {
   app.post('/api/student/party/rsvp', async (req, res) => {
     try {
       const info = await getCfg('party_info', { enabled: false });
-      if (!info.enabled) return res.status(400).json({ error: 'Sign-up is not open yet.' });
+      if (!info.enabled) return res.status(400).json({ error: 'Registration is not open yet.' });
       // Only students with a positive balance may sign up (staff can still add anyone by hand).
-      if (!(Number(req.student.balance || 0) > 0)) return res.status(403).json({ error: 'Sign-up is only for students with a positive balance. Please contact the office.' });
+      if (!(Number(req.student.balance || 0) > 0)) return res.status(403).json({ error: 'Registration is only for students with a positive balance. Please contact the office.' });
       const st = await rsvpState(info, req.student.id);
-      if (st.closed) return res.status(400).json({ error: st.closedWhy === 'full' ? 'Sorry, the party is full.' : st.closedWhy === 'before' ? `Sign-up opens on ${info.opensAt}.` : 'Sign-up has closed.' });
+      if (st.closed) return res.status(400).json({ error: st.closedWhy === 'full' ? 'Sorry, the party is full.' : st.closedWhy === 'before' ? `Registration opens on ${info.opensAt}.` : 'Registration has closed.' });
       await pool.query('INSERT INTO party_rsvps(student_id) VALUES($1) ON CONFLICT DO NOTHING', [req.student.id]);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -419,7 +419,7 @@ module.exports = function (app, pool) {
       const info = await getCfg('party_info', { enabled: false });
       if (!timing(info).checkinOpen) return res.status(400).json({ error: `Check-in opens on ${info.date}${info.time ? ' at ' + info.time : ''}.` });
       const r = await pool.query('UPDATE party_rsvps SET checked_in_at = COALESCE(checked_in_at, NOW()) WHERE student_id=$1', [req.student.id]);
-      if (!r.rowCount) return res.status(400).json({ error: 'Sign up for the party first.' });
+      if (!r.rowCount) return res.status(400).json({ error: 'Register for the party first.' });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
