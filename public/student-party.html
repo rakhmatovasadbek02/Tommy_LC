@@ -111,6 +111,7 @@ function partyCard() {
            ? `<div class="sp-banner amber" style="background:#dbeafe;color:#1e40af;border-color:#bfdbfe"><i class="fas fa-location-dot"></i> You’re checked in — you can join the games!</div>`
            : `<button class="sp-btn sp-btn-primary pt-btn" onclick="checkin()">📍 I’m here</button><p style="font-size:12px;color:var(--text-secondary);text-align:center;margin:6px 0 0">Press this when you arrive at the party — it lets you join the games.</p>
               <button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>`}`
+      : !S.eligible ? `<div class="sp-banner red">Sign-up is only for students with a positive balance. Please contact the office.</div>`
       : S.closed ? `<div class="sp-banner red">${S.closedWhy === 'full' ? 'Sorry, the party is full.' : 'Sign-up has closed.'}</div>`
       : `<button class="sp-btn sp-btn-primary pt-btn" onclick="rsvp(true)">🎟️ I’m coming to the party</button>`}
     ${S.names && S.names.length ? `<div class="sp-card" style="margin-top:14px"><div class="sp-card-title">Who’s going (${S.names.length}${i.capacity ? ' / ' + i.capacity : ''})</div><div class="pt-names">${S.names.map(e).join(' · ')}</div></div>` : ''}`;

@@ -388,13 +388,15 @@ module.exports = function (app, pool) {
       const sid = req.student.id;
       const info = await getCfg('party_info', { enabled: false });
       const st = await rsvpState(info, sid);
-      res.json({ info, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, names: st.names, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
+      res.json({ info, eligible: Number(req.student.balance || 0) > 0, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, names: st.names, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/student/party/rsvp', async (req, res) => {
     try {
       const info = await getCfg('party_info', { enabled: false });
       if (!info.enabled) return res.status(400).json({ error: 'Sign-up is not open yet.' });
+      // Only students with a positive balance may sign up (staff can still add anyone by hand).
+      if (!(Number(req.student.balance || 0) > 0)) return res.status(403).json({ error: 'Sign-up is only for students with a positive balance. Please contact the office.' });
       const st = await rsvpState(info, req.student.id);
       if (st.closed) return res.status(400).json({ error: st.closedWhy === 'full' ? 'Sorry, the party is full.' : 'Sign-up has closed.' });
       await pool.query('INSERT INTO party_rsvps(student_id) VALUES($1) ON CONFLICT DO NOTHING', [req.student.id]);
