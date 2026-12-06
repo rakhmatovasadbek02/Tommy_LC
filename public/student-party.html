@@ -105,7 +105,7 @@ function partyCard() {
   const when = [i.date ? new Date(i.date + 'T00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : '', i.time].filter(Boolean).join(' · ');
   return `<div class="pt-hero"><div class="pt-emoji">🎉</div><h1>${e(i.title || 'New Year Party')}</h1>
       ${when ? `<p><i class="fas fa-calendar"></i> ${e(when)}</p>` : ''}${i.place ? `<p><i class="fas fa-location-dot"></i> ${e(i.place)}</p>` : ''}
-      ${i.note ? `<p>${e(i.note)}</p>` : ''}<p id="ptCount" class="pt-count"></p><p style="margin-top:8px">${S.goingCount} student${S.goingCount === 1 ? '' : 's'} going${i.opensAt || i.deadline ? ' · sign-up ' + e([i.opensAt, i.deadline].filter(Boolean).join(' → ')) : ''}</p></div>
+      ${i.note ? `<p>${e(i.note)}</p>` : ''}<p id="ptCount" class="pt-count"></p></div>
     ${S.going
       ? `<div class="sp-banner amber" style="background:#dcfce7;color:#166534;border-color:#bbf7d0"><i class="fas fa-circle-check"></i> You’re going! See you there.</div>
          ${S.checkedIn
