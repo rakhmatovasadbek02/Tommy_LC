@@ -87,7 +87,11 @@ module.exports = function (app, pool) {
     g.scores[sid] = (g.scores[sid] || 0) + pts;
     quizTick(g);
   }
-  function quizView(g, sid, isHost) {
+  function quizRank(g, sid) {
+    const all = [...g.players.keys()].sort((a, b) => (g.scores[b] || 0) - (g.scores[a] || 0));
+    const i = all.indexOf(sid); return i < 0 ? null : i + 1;
+  }
+  function quizView(g, sid, isHost) { // isHost: host/big-screen views may show everyone's names; students never do
     const q = g.questions[g.qi];
     const v = { type: 'quiz', phase: g.phase, joined: g.players.has(sid), playerCount: g.players.size,
       qIndex: g.qi, qTotal: g.questions.length };
@@ -105,11 +109,12 @@ module.exports = function (app, pool) {
       v.counts = q.options.map((_, i) => Object.values(a).filter(x => x.choice === i).length);
       v.myAnswer = a[sid] ? a[sid].choice : null;
       v.myPoints = a[sid] ? a[sid].pts : 0;
-      v.board = quizBoard(g, 5);
+      if (isHost) v.board = quizBoard(g, 5);
     }
-    if (g.phase === 'finished') v.board = quizBoard(g, 10);
+    if (g.phase === 'finished' && isHost) v.board = quizBoard(g, 10);
+    v.myRank = quizRank(g, sid);
     v.myScore = g.scores[sid] || 0;
-    if (g.phase === 'lobby' || isHost) v.players = [...g.players.values()];
+    if (isHost) v.players = [...g.players.values()];
     return v;
   }
 
@@ -198,12 +203,12 @@ module.exports = function (app, pool) {
     } else throw new Error('Nothing to do right now.');
     mafiaTick(g);
   }
-  function mafiaView(g, sid, isHost) {
+  function mafiaView(g, sid, isHost, screen) {
     mafiaTick(g);
     const me = g.phase === 'lobby' ? null : g.players.get(sid);
     const v = { type: 'mafia', me: sid, phase: g.phase, joined: g.players.has(sid), playerCount: g.players.size, round: g.round,
       log: g.log.slice(-8), winner: g.winner || null };
-    if (g.phase === 'lobby') v.players = [...g.players.values()];
+    if (g.phase === 'lobby') { if (isHost || screen) v.players = [...g.players.values()]; }
     else v.players = [...g.players.entries()].map(([id, p]) => ({ id, name: p.name, alive: p.alive,
       role: (isHost || g.phase === 'over' || (!p.alive) || (me && me.role === 'mafia' && p.role === 'mafia')) ? p.role : undefined }));
     if (me) {
@@ -340,7 +345,7 @@ module.exports = function (app, pool) {
       const T = g.teams[t];
       v.teams[t] = { name: TEAM_NAME[t], count: T.members.size, ready: T.ready, sunkEnemy: sunkCount(g.teams[OTHER[t]]), fleetSize: FLEET.length,
         shotsLeft: T.shotsLeft, earned: T.earned };
-      if (g.phase === 'lobby' || screen) v.teams[t].names = [...T.members.values()];
+      if (screen) v.teams[t].names = [...T.members.values()];
     }
     const q = g.questions[g.qi];
     if (g.phase === 'question') {
@@ -363,11 +368,11 @@ module.exports = function (app, pool) {
   }
 
   /* ───────── shared ───────── */
-  function gameView(sid, isHost) {
+  function gameView(sid, isHost, screen) {
     if (!game) return null;
     if (game.type === 'quiz') { quizTick(game); return quizView(game, sid, isHost); }
     if (game.type === 'battle') return battleView(game, sid === '__host__' ? null : sid, isHost);
-    return mafiaView(game, sid, isHost);
+    return mafiaView(game, sid, isHost, screen);
   }
 
   /* ───────── student routes ───────── */
@@ -392,14 +397,14 @@ module.exports = function (app, pool) {
     const before = !!(info.opensAt && todayTz() < info.opensAt);
     const pastDeadline = !!(info.deadline && todayTz() > info.deadline);
     const full = !!(info.capacity && count >= info.capacity);
-    return { going, checkedIn: !!(mine.rows[0] && mine.rows[0].checked_in_at), count, names: all.rows.map(shortName), before, closed: !going && (before || pastDeadline || full), closedWhy: before ? 'before' : pastDeadline ? 'deadline' : full ? 'full' : null };
+    return { going, checkedIn: !!(mine.rows[0] && mine.rows[0].checked_in_at), count, names: all.rows.map(shortName), before, ended: pastDeadline, closed: !going && (before || pastDeadline || full), closedWhy: before ? 'before' : pastDeadline ? 'deadline' : full ? 'full' : null };
   }
   app.get('/api/student/party', async (req, res) => {
     try {
       const sid = req.student.id;
       const info = await getCfg('party_info', { enabled: false });
       const st = await rsvpState(info, sid);
-      res.json({ info, ...timing(info), signupBefore: st.before, eligible: Number(req.student.balance || 0) > 0, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, names: st.names, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
+      res.json({ info, ...timing(info), signupBefore: st.before, regEnded: st.ended, eligible: Number(req.student.balance || 0) > 0, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/student/party/rsvp', async (req, res) => {
@@ -424,7 +429,12 @@ module.exports = function (app, pool) {
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.delete('/api/student/party/rsvp', async (req, res) => {
-    try { await pool.query('DELETE FROM party_rsvps WHERE student_id=$1', [req.student.id]); res.json({ ok: true }); }
+    try {
+      // Cancelling is part of registration: it closes with the registration deadline.
+      const info = await getCfg('party_info', { enabled: false });
+      if (info.deadline && todayTz() > info.deadline) return res.status(400).json({ error: 'Registration has closed — you can no longer cancel your spot.' });
+      await pool.query('DELETE FROM party_rsvps WHERE student_id=$1', [req.student.id]); res.json({ ok: true });
+    }
     catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/student/party/join', async (req, res) => {
@@ -484,7 +494,7 @@ module.exports = function (app, pool) {
           FROM party_rsvps r JOIN students s ON s.id = r.student_id ORDER BY r.created_at`),
       ]);
       res.json({ info, quiz, rsvps: rs.rows.map(r => ({ id: r.id, name: nameOf(r), phone: r.phone || '', groups: r.groups || '', at: r.created_at, checkedIn: !!r.checked_in_at })),
-        game: game ? gameView('__host__', true) : null });
+        game: game ? gameView('__host__', true, true) : null });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.put('/api/party/info', async (req, res) => {
@@ -589,7 +599,7 @@ module.exports = function (app, pool) {
   app.get('/api/party/screen', async (req, res) => {
     try {
       const [info, c] = await Promise.all([getCfg('party_info', { enabled: false }), pool.query('SELECT COUNT(*)::int n FROM party_rsvps')]);
-      res.json({ info, ...timing(info), goingCount: c.rows[0].n, game: game ? gameView('__screen__', game.type !== 'mafia') : null }); // mafia: never reveal living roles
+      res.json({ info, ...timing(info), goingCount: c.rows[0].n, game: game ? gameView('__screen__', game.type !== 'mafia', true) : null }); // mafia: never reveal living roles
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/party/game/close', (req, res) => { game = null; res.json({ ok: true }); });

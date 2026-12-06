@@ -60,6 +60,7 @@
 .pt-count:empty { display: none; }
 .pt-count { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; margin: 18px 0 6px !important; padding: 16px 8px; background: rgba(255,255,255,.14); border-radius: 16px; }
 .pt-cd-label { font-size: 13px; font-weight: 600; opacity: .9; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; }
+.pt-cd-digits.msg { font-size: clamp(20px, 6vw, 26px); }
 .pt-cd-digits { font-size: clamp(30px, 10vw, 46px); font-weight: 800; line-height: 1.1; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
 .pt-names { font-size: 12.5px; color: var(--text-secondary); line-height: 1.7; }
 </style>
@@ -113,14 +114,14 @@ function partyCard() {
       ? `<div class="sp-banner amber" style="background:#dcfce7;color:#166534;border-color:#bbf7d0"><i class="fas fa-circle-check"></i> You’re going! See you there.</div>
          ${S.checkedIn
            ? `<div class="sp-banner amber" style="background:#dbeafe;color:#1e40af;border-color:#bfdbfe"><i class="fas fa-location-dot"></i> You’re checked in — you can join the games!</div>`
-           : !S.checkinOpen ? `<div class="sp-banner amber">📍 “I’m here” opens when the party starts${S.info.time ? ' (' + e(S.info.time) + ')' : ''}.</div><button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>`
+           : !S.checkinOpen ? `<div class="sp-banner amber">📍 “I’m here” opens when the party starts${S.info.time ? ' (' + e(S.info.time) + ')' : ''}.</div>${S.regEnded ? '' : '<button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>'}`
            : `<button class="sp-btn sp-btn-primary pt-btn" onclick="checkin()">📍 I’m here</button><p style="font-size:12px;color:var(--text-secondary);text-align:center;margin:6px 0 0">Press this when you arrive at the party — it lets you join the games.</p>
-              <button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>`}`
+              ${S.regEnded ? '' : '<button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>'}`}`
       : S.signupBefore ? `<div class="sp-banner amber">Registration opens on ${e(i.opensAt)}.</div>`
       : !S.eligible ? `<div class="sp-banner red">Registration is only for students with a positive balance. Please contact the office.</div>`
       : S.closed ? `<div class="sp-banner red">${S.closedWhy === 'full' ? 'Sorry, the party is full.' : 'Registration has closed.'}</div>`
       : `<button class="sp-btn sp-btn-primary pt-btn" onclick="rsvp(true)">🎟️ Register for the party</button>`}
-    ${S.names && S.names.length ? `<div class="sp-card" style="margin-top:14px"><div class="sp-card-title">Who’s going (${S.names.length}${i.capacity ? ' / ' + i.capacity : ''})</div><div class="pt-names">${S.names.map(e).join(' · ')}</div></div>` : ''}`;
+`;
 }
 
 function quizHtml(g) {
@@ -138,10 +139,13 @@ function quizHtml(g) {
     }).join('');
     return `<div class="sp-card"><div class="pt-meta"><span>Question ${g.qIndex + 1}/${g.qTotal}</span><span>${g.myScore} pts</span></div>
       ${rev ? '' : '<div class="pt-timer"><div id="ptBar"></div></div>'}<div class="pt-q">${e(q.q)}</div><div style="margin-top:14px">${opts}</div>
-      ${rev ? `<p style="text-align:center;font-weight:700;margin:6px 0">${g.myAnswer == null ? '⏱️ No answer' : g.myPoints ? `✅ +${g.myPoints} points` : '❌ Wrong'}</p>${boardHtml(g.board)}`
+      ${rev ? `<p style="text-align:center;font-weight:700;margin:6px 0">${g.myAnswer == null ? '⏱️ No answer' : g.myPoints ? `✅ +${g.myPoints} points` : '❌ Wrong'}</p>${rankHtml(g)}`
             : (g.myAnswer != null ? '<p style="text-align:center;color:var(--text-secondary);font-size:13px">Answer locked in ✔ — waiting for the others…</p>' : '')}</div>`;
   }
-  return `<div class="sp-card"><div class="sp-card-title">🏆 Final scores</div><p style="font-size:13px;margin:0 0 6px">Your score: <b>${g.myScore}</b></p>${boardHtml(g.board)}</div>`;
+  return `<div class="sp-card"><div class="sp-card-title">🏆 Final scores</div><p style="font-size:13px;margin:0 0 6px">Your score: <b>${g.myScore}</b></p>${rankHtml(g)}<p style="text-align:center;font-size:13px;color:var(--text-secondary)">The full leaderboard is on the big screen 📺</p></div>`;
+}
+function rankHtml(g) {
+  return `<p style="text-align:center;font-size:18px;font-weight:800;margin:10px 0">Your rank: ${g.myRank || '—'} / ${g.playerCount}</p>`;
 }
 function boardHtml(b) {
   return `<div class="pt-board">${b.map(r => `<div class="pt-row"><span class="pt-rank">${r.rank}</span><span>${e(r.name)}</span><span class="pt-score">${r.score}</span></div>`).join('')}</div>`;
@@ -151,7 +155,7 @@ function mafiaHtml(g) {
   if (!g.joined) return g.phase === 'lobby'
     ? `<div class="sp-card"><div class="sp-card-title">🔪 Mafia is open</div><p style="font-size:13px">${g.playerCount} player(s) waiting (need 4+).</p>${S.checkedIn ? '<button class="sp-btn sp-btn-primary pt-btn" onclick="join()">Join Mafia</button>' : '<p style="font-size:13px;color:var(--text-secondary)">Press “I’m here” below when you arrive at the party to play.</p>'}</div>`
     : `<div class="sp-card"><div class="sp-card-title">🔪 Mafia in progress</div><p style="font-size:13px;color:var(--text-secondary)">The game already started — enjoy watching!</p></div>`;
-  if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">🔪 Mafia</div><p style="text-align:center;font-size:14px;padding:10px 0">✅ You’re in! Waiting for the host…</p><div>${g.players.map(n => `<span class="pt-pl">${e(n)}</span>`).join('')}</div></div>`;
+  if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">🔪 Mafia</div><p style="text-align:center;font-size:14px;padding:10px 0">✅ You’re in! Waiting for the host…</p><p style="text-align:center;font-size:13px;color:var(--text-secondary)">${g.playerCount} players joined</p></div>`;
   const ri = ROLE_INFO[g.myRole] || ['', ''];
   const phaseTxt = { night: '🌙 Night — close your eyes', day: '☀️ Day — discuss who is suspicious', vote: '🗳️ Vote someone out', over: '🏁 Game over' }[g.phase];
   let html = `<div class="pt-role"><div class="big">${ri[0]}</div><h2>${e(g.myRole)}${g.myAlive ? '' : ' (out)'}</h2><p>${e(ri[1])}</p></div>
@@ -166,7 +170,7 @@ function mafiaHtml(g) {
       (a.kind === 'vote' ? `<button class="pt-opt" onclick="doAct('skip')">Skip vote</button>` : '');
   } else if (g.phase === 'night' && g.myAlive) html += `<p style="text-align:center;color:var(--text-secondary);font-size:13px">😴 Sleep tight. Wait for the morning…</p>`;
   else if (!g.myAlive && g.phase !== 'over') html += `<p style="text-align:center;color:var(--text-secondary);font-size:13px">You’re out — watch how it ends.</p>`;
-  html += `<div style="margin-top:10px">${g.players.map(p => `<span class="pt-pl${p.alive ? '' : ' dead'}">${e(p.name)}${p.role ? ' · ' + e(p.role) : ''}</span>`).join('')}</div></div>`;
+  html += `<p style="margin-top:10px;font-size:12.5px;color:var(--text-secondary)">${g.players.filter(p => p.alive).length} of ${g.players.length} players still in the game</p></div>`;
   html += `<div class="sp-card"><div class="sp-card-title">Story</div>${g.log.slice().reverse().map(l => `<div class="pt-log">${e(l.text)}</div>`).join('') || '<div class="pt-log">…</div>'}</div>`;
   return html;
 }
@@ -228,7 +232,7 @@ function battleHtml(g) {
   }
   const me = g.teams[g.myTeam], oppKey = g.myTeam === 'A' ? 'B' : 'A';
   if (g.phase === 'lobby') return `<div class="sp-card"><div class="sp-card-title">⚓ Sea Battle</div><p style="text-align:center;font-size:14px">✅ You’re on <b>${e(me.name)}</b>. Waiting for the host…</p>
-    <p class="pt-names"><b>${e(me.name)}:</b> ${me.names.map(e).join(', ')}<br><b>${e(g.teams[oppKey].name)}:</b> ${g.teams[oppKey].count} players</p>
+    <p class="pt-names"><b>${e(me.name)}:</b> ${me.count} players<br><b>${e(g.teams[oppKey].name)}:</b> ${g.teams[oppKey].count} players</p>
     <div class="bt-team"><button class="sp-btn sp-btn-outline" onclick="join('${oppKey}')">Switch to ${e(g.teams[oppKey].name)}</button></div></div>`;
   if (g.phase === 'placement') {
     if (PL === null) PL = (g.myFleet || []).map(x => ({ ...x }));
@@ -293,7 +297,7 @@ function countdownParts() {
 function tickCount() {
   const el = document.getElementById('ptCount'); if (!el) return;
   const c = countdownParts();
-  el.innerHTML = c ? (c.label ? `<span class="pt-cd-label">${c.label}</span>` : '') + `<span class="pt-cd-digits">${c.digits}</span>` : '';
+  el.innerHTML = c ? (c.label ? `<span class="pt-cd-label">${c.label}</span>` : '') + `<span class="pt-cd-digits${c.label ? '' : ' msg'}">${c.digits}</span>` : '';
 }
 function tickBar() {
   tickCount();
