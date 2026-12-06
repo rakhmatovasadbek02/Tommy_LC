@@ -371,6 +371,14 @@ module.exports = function (app, pool) {
   }
 
   /* ───────── student routes ───────── */
+  // Party start as epoch ms (Tashkent is UTC+5, no DST). Falls back to 00:00 when the time isn't a valid HH:MM.
+  function startMs(info) {
+    if (!info || !/^\d{4}-\d{2}-\d{2}$/.test(info.date || '')) return null;
+    const m = /^(\d{1,2})[:.](\d{2})$/.exec(String(info.time || '').trim());
+    const hh = m && +m[1] < 24 && +m[2] < 60 ? String(m[1]).padStart(2, '0') + ':' + m[2] : '00:00';
+    return Date.parse(`${info.date}T${hh}:00+05:00`);
+  }
+  const timing = info => { const st = startMs(info); return { startsAt: st, serverNow: Date.now(), checkinOpen: st == null || Date.now() >= st }; };
   const todayTz = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tashkent' }); // YYYY-MM-DD
   const shortName = s => `${s.first_name || ''} ${(s.last_name || '').slice(0, 1)}${s.last_name ? '.' : ''}`.trim();
   async function rsvpState(info, sid) {
@@ -389,7 +397,7 @@ module.exports = function (app, pool) {
       const sid = req.student.id;
       const info = await getCfg('party_info', { enabled: false });
       const st = await rsvpState(info, sid);
-      res.json({ info, signupBefore: st.before, eligible: Number(req.student.balance || 0) > 0, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, names: st.names, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
+      res.json({ info, ...timing(info), signupBefore: st.before, eligible: Number(req.student.balance || 0) > 0, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, names: st.names, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/student/party/rsvp', async (req, res) => {
@@ -407,7 +415,7 @@ module.exports = function (app, pool) {
   app.post('/api/student/party/checkin', async (req, res) => {
     try {
       const info = await getCfg('party_info', { enabled: false });
-      if (info.date && todayTz() !== info.date) return res.status(400).json({ error: `Check-in opens on the party day (${info.date}).` });
+      if (!timing(info).checkinOpen) return res.status(400).json({ error: `Check-in opens on ${info.date}${info.time ? ' at ' + info.time : ''}.` });
       const r = await pool.query('UPDATE party_rsvps SET checked_in_at = COALESCE(checked_in_at, NOW()) WHERE student_id=$1', [req.student.id]);
       if (!r.rowCount) return res.status(400).json({ error: 'Sign up for the party first.' });
       res.json({ ok: true });
@@ -579,7 +587,7 @@ module.exports = function (app, pool) {
   app.get('/api/party/screen', async (req, res) => {
     try {
       const [info, c] = await Promise.all([getCfg('party_info', { enabled: false }), pool.query('SELECT COUNT(*)::int n FROM party_rsvps')]);
-      res.json({ info, goingCount: c.rows[0].n, game: game ? gameView('__screen__', game.type !== 'mafia') : null }); // mafia: never reveal living roles
+      res.json({ info, ...timing(info), goingCount: c.rows[0].n, game: game ? gameView('__screen__', game.type !== 'mafia') : null }); // mafia: never reveal living roles
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/party/game/close', (req, res) => { game = null; res.json({ ok: true }); });

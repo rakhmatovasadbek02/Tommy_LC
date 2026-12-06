@@ -57,6 +57,7 @@
 .bt-ship.done { opacity: .55; text-decoration: line-through; }
 .bt-team { display: flex; gap: 10px; }
 .bt-team .sp-btn { flex: 1; padding: 16px 8px; }
+.pt-count { font-size: 22px; font-weight: 800; margin: 10px 0 0; letter-spacing: .5px; }
 .pt-names { font-size: 12.5px; color: var(--text-secondary); line-height: 1.7; }
 </style>
 </head>
@@ -71,7 +72,7 @@
 spRequireAuth();
 spRenderHeader('party');
 
-let lastHtml = '', S = null, busy = false, deadline = 0;
+let skew = 0, lastHtml = '', S = null, busy = false, deadline = 0;
 const e = spEscapeHtml;
 const ROLE_INFO = {
   mafia: ['🔪', 'Eliminate the town without being caught. At night, pick a victim.'],
@@ -82,7 +83,7 @@ const ROLE_INFO = {
 
 async function poll() {
   if (busy) return;
-  try { S = await spGet('/api/student/party'); deadline = S.game && S.game.msLeft != null ? Date.now() + S.game.msLeft : 0; render(); }
+  try { S = await spGet('/api/student/party'); if (S.serverNow) skew = S.serverNow - Date.now(); deadline = S.game && S.game.msLeft != null ? Date.now() + S.game.msLeft : 0; render(); }
   catch (err) { document.getElementById('content').innerHTML = `<div class="sp-banner red">${e(err.message)}</div>`; }
 }
 async function act(fn) {
@@ -104,11 +105,12 @@ function partyCard() {
   const when = [i.date ? new Date(i.date + 'T00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : '', i.time].filter(Boolean).join(' · ');
   return `<div class="pt-hero"><div class="pt-emoji">🎉</div><h1>${e(i.title || 'New Year Party')}</h1>
       ${when ? `<p><i class="fas fa-calendar"></i> ${e(when)}</p>` : ''}${i.place ? `<p><i class="fas fa-location-dot"></i> ${e(i.place)}</p>` : ''}
-      ${i.note ? `<p>${e(i.note)}</p>` : ''}<p style="margin-top:8px">${S.goingCount} student${S.goingCount === 1 ? '' : 's'} going${i.opensAt || i.deadline ? ' · sign-up ' + e([i.opensAt, i.deadline].filter(Boolean).join(' → ')) : ''}</p></div>
+      ${i.note ? `<p>${e(i.note)}</p>` : ''}<p id="ptCount" class="pt-count"></p><p style="margin-top:8px">${S.goingCount} student${S.goingCount === 1 ? '' : 's'} going${i.opensAt || i.deadline ? ' · sign-up ' + e([i.opensAt, i.deadline].filter(Boolean).join(' → ')) : ''}</p></div>
     ${S.going
       ? `<div class="sp-banner amber" style="background:#dcfce7;color:#166534;border-color:#bbf7d0"><i class="fas fa-circle-check"></i> You’re going! See you there.</div>
          ${S.checkedIn
            ? `<div class="sp-banner amber" style="background:#dbeafe;color:#1e40af;border-color:#bfdbfe"><i class="fas fa-location-dot"></i> You’re checked in — you can join the games!</div>`
+           : !S.checkinOpen ? `<div class="sp-banner amber">📍 “I’m here” opens when the party starts${S.info.time ? ' (' + e(S.info.time) + ')' : ''}.</div><button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>`
            : `<button class="sp-btn sp-btn-primary pt-btn" onclick="checkin()">📍 I’m here</button><p style="font-size:12px;color:var(--text-secondary);text-align:center;margin:6px 0 0">Press this when you arrive at the party — it lets you join the games.</p>
               <button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>`}`
       : S.signupBefore ? `<div class="sp-banner amber">Sign-up opens on ${e(i.opensAt)}.</div>`
@@ -270,13 +272,22 @@ function render() {
   if (html !== lastHtml) { lastHtml = html; el.className = ''; el.innerHTML = html; }
   tickBar();
 }
+function countdownText() {
+  if (!S || !S.startsAt) return '';
+  const left = S.startsAt - (Date.now() + skew);
+  if (left <= 0) return '🎉 The party is on!';
+  const t = Math.floor(left / 1000), d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60), sec = t % 60;
+  return 'Starts in ' + (d ? d + 'd ' : '') + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
+}
+function tickCount() { const el = document.getElementById('ptCount'); if (el) el.textContent = countdownText(); }
 function tickBar() {
+  tickCount();
   const bar = document.getElementById('ptBar');
   if (bar && S.game && S.game.totalMs) bar.style.width = Math.max(0, Math.min(100, (deadline - Date.now()) / S.game.totalMs * 100)) + '%';
 }
 poll();
 setInterval(() => { if (!document.hidden) poll(); }, 1500);
-setInterval(tickBar, 300);
+setInterval(tickBar, 300); setInterval(tickCount, 1000);
 </script>
 </body>
 </html>

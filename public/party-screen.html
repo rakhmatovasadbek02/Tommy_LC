@@ -47,11 +47,11 @@ h2 { font-size: clamp(22px, 3vw, 40px); margin: 0 0 1vh; }
 <script>
 requireAuth();
 const e = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S = null, deadline = 0, lastHtml = '';
+let skew = 0, S = null, deadline = 0, lastHtml = '';
 const LET = 'ABCDEFGHIJ';
 
 async function poll() {
-  try { S = await apiGet('/api/party/screen'); const g = S.game; deadline = g && g.msLeft != null ? Date.now() + g.msLeft : 0; render(); }
+  try { S = await apiGet('/api/party/screen'); if (S.serverNow) skew = S.serverNow - Date.now(); const g = S.game; deadline = g && g.msLeft != null ? Date.now() + g.msLeft : 0; render(); }
   catch (err) { document.getElementById('root').innerHTML = `<h1>${e(err.message)}</h1>`; }
 }
 const board = rows => '<div class="bgrid"><span></span>' + [...LET].map(l => `<span class="h">${l}</span>`).join('') +
@@ -92,12 +92,19 @@ function battle(g) {
 function render() {
   const g = S.game, i = S.info;
   let html;
-  if (!g) html = `<div class="big">🎉</div><h1 class="center">${e(i.title || 'New Year Party')}</h1><div class="sub center">${e([i.date, i.time, i.place].filter(Boolean).join(' · '))}</div><div class="sub center" style="margin-top:2vh">${S.goingCount} students going</div>`;
+  if (!g) html = `<div class="big">🎉</div><h1 class="center">${e(i.title || 'New Year Party')}</h1><div class="sub center">${e([i.date, i.time, i.place].filter(Boolean).join(' · '))}</div><div class="big" id="cd" style="font-size:clamp(40px,8vw,110px);margin:3vh 0 1vh"></div><div class="sub center" style="margin-top:2vh">${S.goingCount} students going</div>`;
   else html = g.type === 'quiz' ? quiz(g) : g.type === 'battle' ? battle(g) : mafia(g);
   if (html !== lastHtml) { lastHtml = html; document.getElementById('root').innerHTML = html; }
   tick();
 }
-function tick() { const b = document.getElementById('bar'); if (b && S.game && S.game.totalMs) b.style.width = Math.max(0, Math.min(100, (deadline - Date.now()) / S.game.totalMs * 100)) + '%'; }
+function cdText() {
+  if (!S || !S.startsAt) return '';
+  const left = S.startsAt - (Date.now() + skew);
+  if (left <= 0) return '🎉 The party is on!';
+  const t = Math.floor(left / 1000), d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
+  return (d ? d + 'd ' : '') + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
+function tick() { const c = document.getElementById('cd'); if (c) c.textContent = cdText(); const b = document.getElementById('bar'); if (b && S.game && S.game.totalMs) b.style.width = Math.max(0, Math.min(100, (deadline - Date.now()) / S.game.totalMs * 100)) + '%'; }
 poll(); setInterval(poll, 1000); setInterval(tick, 300);
 </script>
 </body>
