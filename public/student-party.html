@@ -58,7 +58,9 @@
 .bt-team { display: flex; gap: 10px; }
 .bt-team .sp-btn { flex: 1; padding: 16px 8px; }
 .pt-count:empty { display: none; }
-.pt-count { font-size: 22px; font-weight: 800; margin: 10px 0 0; letter-spacing: .5px; }
+.pt-count { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; margin: 18px 0 6px !important; padding: 16px 8px; background: rgba(255,255,255,.14); border-radius: 16px; }
+.pt-cd-label { font-size: 13px; font-weight: 600; opacity: .9; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; }
+.pt-cd-digits { font-size: clamp(30px, 10vw, 46px); font-weight: 800; line-height: 1.1; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
 .pt-names { font-size: 12.5px; color: var(--text-secondary); line-height: 1.7; }
 </style>
 </head>
@@ -278,17 +280,21 @@ function fmtLeft(ms) {
   const t = Math.floor(ms / 1000), d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60), sec = t % 60;
   return (d ? d + 'd ' : '') + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
 }
-function countdownText() {
-  if (!S) return '';
+function countdownParts() {
+  if (!S) return null;
   const now = Date.now() + skew;
   if (S.going) {
-    if (!S.startsAt) return '';
-    return S.startsAt - now <= 0 ? '🎉 The party is on!' : 'Starts in ' + fmtLeft(S.startsAt - now);
+    if (!S.startsAt) return null;
+    return S.startsAt - now <= 0 ? { label: '', digits: '🎉 The party is on!' } : { label: 'Party starts in', digits: fmtLeft(S.startsAt - now) };
   }
-  if (S.deadlineAt && !S.closed && !S.signupBefore && S.deadlineAt - now > 0) return '⏳ Sign-up closes in ' + fmtLeft(S.deadlineAt - now);
-  return '';
+  if (S.deadlineAt && !S.closed && !S.signupBefore && S.deadlineAt - now > 0) return { label: '⏳ Sign-up closes in', digits: fmtLeft(S.deadlineAt - now) };
+  return null;
 }
-function tickCount() { const el = document.getElementById('ptCount'); if (el) el.textContent = countdownText(); }
+function tickCount() {
+  const el = document.getElementById('ptCount'); if (!el) return;
+  const c = countdownParts();
+  el.innerHTML = c ? (c.label ? `<span class="pt-cd-label">${c.label}</span>` : '') + `<span class="pt-cd-digits">${c.digits}</span>` : '';
+}
 function tickBar() {
   tickCount();
   const bar = document.getElementById('ptBar');
