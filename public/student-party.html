@@ -15,6 +15,8 @@
 .pt-hero h1 { font-size: 20px; margin: 6px 0 4px; }
 .pt-hero p { font-size: 13px; opacity: .92; margin: 2px 0; }
 .pt-emoji { font-size: 40px; }
+.pt-cancel { background: #fff; color: #dc2626; border: 1px solid #fca5a5; }
+.pt-cancel:hover { background: #fee2e2; }
 .pt-btn { width: 100%; padding: 15px; font-size: 15px; margin-top: 12px; }
 .pt-opt { display: block; width: 100%; text-align: left; padding: 15px 16px; margin-bottom: 10px; border-radius: 12px; border: 2px solid var(--border); background: var(--surface); font: 600 14px 'Poppins', sans-serif; color: var(--text-primary); cursor: pointer; }
 .pt-opt:active { transform: scale(.98); }
@@ -114,9 +116,9 @@ function partyCard() {
       ? `<div class="sp-banner amber" style="background:#dcfce7;color:#166534;border-color:#bbf7d0"><i class="fas fa-circle-check"></i> You’re going! See you there.</div>
          ${S.checkedIn
            ? `<div class="sp-banner amber" style="background:#dbeafe;color:#1e40af;border-color:#bfdbfe"><i class="fas fa-location-dot"></i> You’re checked in — you can join the games!</div>`
-           : !S.checkinOpen ? `<div class="sp-banner amber">📍 “I’m here” opens when the party starts${S.info.time ? ' (' + e(S.info.time) + ')' : ''}.</div>${S.regEnded ? '' : '<button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>'}`
+           : !S.checkinOpen ? `<div class="sp-banner amber">📍 “I’m here” opens when the party starts${S.info.time ? ' (' + e(S.info.time) + ')' : ''}.</div>${S.regEnded ? '' : '<button class="sp-btn pt-btn pt-cancel" onclick="rsvp(false)">Cancel my spot</button>'}`
            : `<button class="sp-btn sp-btn-primary pt-btn" onclick="checkin()">📍 I’m here</button><p style="font-size:12px;color:var(--text-secondary);text-align:center;margin:6px 0 0">Press this when you arrive at the party — it lets you join the games.</p>
-              ${S.regEnded ? '' : '<button class="sp-btn sp-btn-outline pt-btn" onclick="rsvp(false)">Cancel my spot</button>'}`}`
+              ${S.regEnded ? '' : '<button class="sp-btn pt-btn pt-cancel" onclick="rsvp(false)">Cancel my spot</button>'}`}`
       : S.signupBefore ? `<div class="sp-banner amber">Registration opens on ${e(i.opensAt)}.</div>`
       : !S.eligible ? `<div class="sp-banner red">Registration is only for students with a positive balance. Please contact the office.</div>`
       : S.closed ? `<div class="sp-banner red">${S.closedWhy === 'full' ? 'Sorry, the party is full.' : 'Registration has closed.'}</div>`
