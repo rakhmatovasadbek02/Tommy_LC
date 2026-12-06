@@ -106,7 +106,7 @@ function partyCard() {
   const i = S.info;
   if (!i.enabled) return `<div class="sp-card"><div style="text-align:center;padding:18px 0;color:var(--text-secondary)"><div class="pt-emoji">🎉</div>The New Year party isn’t open yet. Check back soon!</div></div>`;
   const when = [i.date ? new Date(i.date + 'T00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : '', i.time].filter(Boolean).join(' · ');
-  return `<div class="pt-hero"><div class="pt-emoji">🎉</div><h1>${e(i.title || 'New Year Party')}</h1>
+  return `<div class="pt-hero"><h1>${e(i.title || 'New Year Party')}</h1>
       ${when ? `<p><i class="fas fa-calendar"></i> ${e(when)}</p>` : ''}${i.place ? `<p><i class="fas fa-location-dot"></i> ${e(i.place)}</p>` : ''}
       ${i.note ? `<p>${e(i.note)}</p>` : ''}<p id="ptCount" class="pt-count"></p></div>
     ${S.going
