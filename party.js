@@ -59,7 +59,7 @@ module.exports = function (app, pool) {
   });
   // The host's own saved questions keep their order; the built-in starter set gets shuffled options.
   const getQuestions = async () => { const saved = await getCfg('party_quiz', null); return saved || shuffleOptions(DEFAULT_QUIZ); };
-  let game = null, gameSeq = 0;
+  let game = null, gameSeq = 0, botSeq = 0;
   // Pre-registration for games: checked-in students tap a game to queue; the host opens that game
   // and everyone queued is put straight into its lobby. In memory (a server restart empties it).
   const queues = { battle: new Map(), mafia: new Map() };
@@ -213,7 +213,25 @@ module.exports = function (app, pool) {
     else pushLog(g, 'The vote was tied or skipped — nobody was eliminated.');
     if (!checkWin(g)) { g.round++; startNight(g); }
   }
+  // ── Rehearsal bots (host adds them in a lobby): they answer, act and vote on their own.
+  const isBot = id => String(id).startsWith('bot_');
+  const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+  function mafiaBots(g) {
+    if (g.phase === 'night') {
+      const al = alive(g);
+      for (const [id, p] of al) {
+        if (!isBot(id)) continue;
+        if (p.role === 'mafia' && !g.night.kills[id]) { const t = al.filter(([, q]) => q.role !== 'mafia'); if (t.length) g.night.kills[id] = pick(t)[0]; }
+        else if (p.role === 'doctor' && !g.night.save) g.night.save = pick(al)[0];
+        else if (p.role === 'detective' && !g.night.check) g.night.check = pick(al)[0];
+      }
+    } else if (g.phase === 'vote') {
+      const al = alive(g);
+      for (const [id] of al) if (isBot(id) && !g.votes[id]) { const t = al.filter(([x]) => x !== id); g.votes[id] = t.length && Math.random() < .85 ? pick(t)[0] : 'skip'; }
+    }
+  }
   function mafiaTick(g) {
+    mafiaBots(g);
     if (g.phase === 'night' && nightDone(g)) resolveNight(g);
     else if (g.phase === 'vote' && alive(g).every(([id]) => g.votes[id])) resolveVote(g);
   }
@@ -321,7 +339,22 @@ module.exports = function (app, pool) {
     g.winner = a !== b ? (a > b ? 'A' : 'B') : ha !== hb ? (ha > hb ? 'A' : 'B') : 'draw';
     pushB(g, g.winner === 'draw' ? 'The battle ends in a draw!' : `${TEAM_NAME[g.winner]} wins the battle!`);
   }
+  function battleBots(g) {
+    if (g.phase === 'question' && Date.now() - g.startedAt > 4000) {
+      const a = g.answers[g.qi], q = g.questions[g.qi];
+      for (const t of ['A', 'B']) for (const id of g.teams[t].members.keys())
+        if (isBot(id) && !a[id]) a[id] = { choice: Math.random() < .55 ? q.correct : Math.floor(Math.random() * q.options.length) };
+    }
+    if (g.phase === 'fire') for (const t of ['A', 'B']) { // a team made only of bots fires its shots at random
+      const T = g.teams[t];
+      if (!T.members.size || ![...T.members.keys()].every(isBot) || T.shotsLeft <= 0) continue;
+      const en = g.teams[OTHER[t]]; const free = [];
+      for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (!en.incoming[ck(r, c)]) free.push([r, c]);
+      while (T.shotsLeft > 0 && free.length && g.phase === 'fire') { const [r, c] = free.splice(Math.floor(Math.random() * free.length), 1)[0]; battleFire(g, [...T.members.keys()][0], r, c, true); }
+    }
+  }
   function battleTick(g) {
+    if (g.__inBots) return; g.__inBots = true; try { battleBots(g); } finally { g.__inBots = false; }
     if (g.phase === 'question') {
       const total = bAllPlayers(g), answered = Object.keys(g.answers[g.qi] || {}).length;
       if (Date.now() >= g.endsAt || (total && answered >= total)) battleToFire(g);
@@ -335,8 +368,8 @@ module.exports = function (app, pool) {
     g.answers[g.qi][sid] = { choice: Number(choice) };
     battleTick(g);
   }
-  function battleFire(g, sid, r, c) {
-    battleTick(g);
+  function battleFire(g, sid, r, c, fromBot) {
+    if (!fromBot) battleTick(g);
     const t = teamOf(g, sid);
     if (g.phase !== 'fire' || !t) throw new Error('You can’t fire right now.');
     const me = g.teams[t], en = g.teams[OTHER[t]];
@@ -349,7 +382,7 @@ module.exports = function (app, pool) {
     if (ship && isSunk(en, ship)) msg += `, and sank a ${ship.len}-cell ship!`;
     pushB(g, msg);
     if (en.ships.every(s => isSunk(en, s))) { g.phase = 'over'; g.winner = t; pushB(g, `${TEAM_NAME[t]} destroyed the whole fleet and wins!`); }
-    else battleTick(g);
+    else if (!fromBot) battleTick(g);
   }
   function battleGrids(t, reveal) {
     const own = [], seen = [];
@@ -415,7 +448,8 @@ module.exports = function (app, pool) {
   }
   // Sign-up closes at the end of the deadline day (23:59:59 Tashkent).
   const deadlineMs = info => /^\d{4}-\d{2}-\d{2}$/.test(info.deadline || '') ? Date.parse(`${info.deadline}T23:59:59.999+05:00`) : null;
-  const timing = info => { const st = startMs(info); return { startsAt: st, deadlineAt: deadlineMs(info), serverNow: Date.now(), checkinOpen: st == null || Date.now() >= st }; };
+  // Hidden test accounts (students.is_test) skip the start-time gate so the whole flow can be rehearsed before the party.
+  const timing = (info, student) => { const st = startMs(info); return { startsAt: st, deadlineAt: deadlineMs(info), serverNow: Date.now(), checkinOpen: st == null || Date.now() >= st || !!(student && student.is_test) }; };
   const todayTz = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tashkent' }); // YYYY-MM-DD
   const shortName = s => `${s.first_name || ''} ${(s.last_name || '').slice(0, 1)}${s.last_name ? '.' : ''}`.trim();
   async function rsvpState(info, sid) {
@@ -434,15 +468,15 @@ module.exports = function (app, pool) {
       const sid = req.student.id;
       const info = await getCfg('party_info', { enabled: false });
       const st = await rsvpState(info, sid);
-      res.json({ info, ...timing(info), queue: { battle: queues.battle.has(sid), mafia: queues.mafia.has(sid) }, queueCounts: { battle: queues.battle.size, mafia: queues.mafia.size }, lastResult: lastResults.get(sid) || null, signupBefore: st.before, regEnded: st.ended, eligible: Number(req.student.balance || 0) > 0, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
+      res.json({ info, ...timing(info, req.student), queue: { battle: queues.battle.has(sid), mafia: queues.mafia.has(sid) }, queueCounts: { battle: queues.battle.size, mafia: queues.mafia.size }, lastResult: lastResults.get(sid) || null, signupBefore: st.before, regEnded: st.ended, eligible: Number(req.student.balance || 0) >= 0, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/student/party/rsvp', async (req, res) => {
     try {
       const info = await getCfg('party_info', { enabled: false });
       if (!info.enabled) return res.status(400).json({ error: 'Registration is not open yet.' });
-      // Only students with a positive balance may sign up (staff can still add anyone by hand).
-      if (!(Number(req.student.balance || 0) > 0)) return res.status(403).json({ error: 'Registration is only for students with a positive balance. Please contact the office.' });
+      // Only students whose balance is not negative (zero counts as positive) may sign up (staff can still add anyone by hand).
+      if (Number(req.student.balance || 0) < 0) return res.status(403).json({ error: 'Registration is only for students with a positive balance. Please contact the office.' });
       const st = await rsvpState(info, req.student.id);
       if (st.closed) return res.status(400).json({ error: st.closedWhy === 'full' ? 'Sorry, the party is full.' : st.closedWhy === 'before' ? `Registration opens on ${info.opensAt}.` : 'Registration has closed.' });
       await pool.query('INSERT INTO party_rsvps(student_id) VALUES($1) ON CONFLICT DO NOTHING', [req.student.id]);
@@ -452,7 +486,7 @@ module.exports = function (app, pool) {
   app.post('/api/student/party/checkin', async (req, res) => {
     try {
       const info = await getCfg('party_info', { enabled: false });
-      if (!timing(info).checkinOpen) return res.status(400).json({ error: `Check-in opens on ${info.date}${info.time ? ' at ' + info.time : ''}.` });
+      if (!timing(info, req.student).checkinOpen) return res.status(400).json({ error: `Check-in opens on ${info.date}${info.time ? ' at ' + info.time : ''}.` });
       const r = await pool.query('UPDATE party_rsvps SET checked_in_at = COALESCE(checked_in_at, NOW()) WHERE student_id=$1', [req.student.id]);
       if (!r.rowCount) return res.status(400).json({ error: 'Register for the party first.' });
       res.json({ ok: true });
@@ -641,6 +675,16 @@ module.exports = function (app, pool) {
       }
       res.json({ ok: true });
     } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+  app.post('/api/party/game/bots', (req, res) => {
+    if (!game || game.phase !== 'lobby' || game.type === 'quiz') return res.status(400).json({ error: 'Open a Quiz or Mafia lobby first.' });
+    const n = Math.min(12, Math.max(1, parseInt(req.body.n, 10) || 4));
+    for (let i = 0; i < n; i++) {
+      const id = 'bot_' + (++botSeq), name = '🤖 Bot ' + botSeq;
+      if (game.type === 'mafia') game.players.set(id, name);
+      else game.teams[game.teams.A.members.size <= game.teams.B.members.size ? 'A' : 'B'].members.set(id, name);
+    }
+    res.json({ ok: true });
   });
   app.post('/api/party/game/config', (req, res) => {
     if (!game || game.type !== 'mafia' || game.phase !== 'lobby') return res.status(400).json({ error: 'Only available in the Mafia lobby.' });
