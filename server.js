@@ -1053,6 +1053,11 @@ const STUDENT_TOKEN_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000; // 60 days
 // user's password (users.token_valid_from). Old id-only tokens are no longer honored.
 function signStaffToken(userId) { return signToken(`u:${userId}:${Date.now()}`); }
 function signStudentToken(studentId) { return signToken(`stu:${studentId}:${Date.now()}`); }
+// Portal access requires being enrolled in a group: students in no group are banned
+// (automatically lifted once they're added to one). Hidden test accounts are exempt.
+const NO_GROUP_MSG = 'Your account is inactive because you are not enrolled in a group. Please contact the office.';
+const IN_GROUP_SQL = `EXISTS (SELECT 1 FROM groups g WHERE g.student_ids @> to_jsonb(s.id::text))`;
+
 app.use('/api/student', async (req, res, next) => {
   try {
     const hdr = req.headers.authorization || '';
@@ -1069,7 +1074,7 @@ app.use('/api/student', async (req, res, next) => {
       return res.status(401).json({ error: 'Session expired — please sign in again.' });
     }
     const [r, loginR] = await Promise.all([
-      pool.query('SELECT * FROM students WHERE id=$1', [studentId]),
+      pool.query(`SELECT s.*, ${IN_GROUP_SQL} AS in_group FROM students s WHERE s.id=$1`, [studentId]),
       pool.query('SELECT token_valid_from FROM student_logins WHERE student_id=$1', [studentId]),
     ]);
     if (!r.rows[0]) return res.status(401).json({ error: 'Session no longer valid' });
@@ -1077,6 +1082,7 @@ app.use('/api/student', async (req, res, next) => {
     if (validFrom && issuedAt < new Date(validFrom).getTime()) {
       return res.status(401).json({ error: 'Session expired — please sign in again.' });
     }
+    if (!r.rows[0].in_group && !r.rows[0].is_test) return res.status(401).json({ error: NO_GROUP_MSG, code: 'no_group' });
     req.student = r.rows[0];
     next();
   } catch(e) { res.status(500).json({ error: e.message }); }
@@ -2988,8 +2994,9 @@ app.post('/api/public/student/redeem', async (req, res) => {
       await pool.query('UPDATE student_portal_codes SET used=TRUE, used_at=NOW() WHERE id=$1', [row.id]);
       return res.status(410).json({ error: 'This code expired after 12 hours unused. Ask your admin for a new one.' });
     }
-    const stu = await pool.query('SELECT id, first_name, last_name FROM students WHERE id=$1', [row.student_id]);
+    const stu = await pool.query(`SELECT s.id, s.first_name, s.last_name, s.is_test, ${IN_GROUP_SQL} AS in_group FROM students s WHERE s.id=$1`, [row.student_id]);
     if (!stu.rows[0]) return res.status(404).json({ error: 'The student record for this code no longer exists.' });
+    if (!stu.rows[0].in_group && !stu.rows[0].is_test) return res.status(403).json({ error: NO_GROUP_MSG });
     const taken = await pool.query('SELECT 1 FROM student_logins WHERE username=$1 AND student_id<>$2', [username, row.student_id]);
     if (taken.rows.length) return res.status(409).json({ error: 'That username is already taken — pick another.' });
     const passwordHash = await bcrypt.hash(password, 10);
@@ -3028,7 +3035,7 @@ app.post('/api/public/student/login', async (req, res) => {
     const rlKey = `login:${req.ip}:${username}`;
     if (rateLimited(rlKey)) return res.status(429).json({ error: 'Too many attempts — try again in 15 minutes.' });
     const { rows } = await pool.query(
-      `SELECT l.student_id, l.password, s.first_name, s.last_name FROM student_logins l
+      `SELECT l.student_id, l.password, s.first_name, s.last_name, s.is_test, ${IN_GROUP_SQL} AS in_group FROM student_logins l
        JOIN students s ON s.id = l.student_id
        WHERE l.username=$1`,
       [username]
@@ -3039,6 +3046,7 @@ app.post('/api/public/student/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid username or password.' });
     }
     clearFailures(rlKey);
+    if (!r.in_group && !r.is_test) return res.status(403).json({ error: NO_GROUP_MSG });
     res.json({ ok: true, token: signStudentToken(r.student_id), name: `${r.first_name} ${r.last_name}` });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
