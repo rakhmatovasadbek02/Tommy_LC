@@ -7,6 +7,8 @@ module.exports = function (app, pool) {
   pool.query(`CREATE TABLE IF NOT EXISTS party_rsvps (
     student_id TEXT PRIMARY KEY, created_at TIMESTAMPTZ DEFAULT NOW())`)
     .then(() => pool.query('ALTER TABLE party_rsvps ADD COLUMN IF NOT EXISTS checked_in_at TIMESTAMPTZ'))
+    .then(() => pool.query(`CREATE TABLE IF NOT EXISTS party_removed (
+      student_id TEXT PRIMARY KEY, reason TEXT, removed_at TIMESTAMPTZ DEFAULT NOW())`))
     .catch(e => console.warn('[party]', e.message));
 
   // The sign-up list and game controls are for administration only: CEO, Head Admin, Manager, Admin.
@@ -451,6 +453,12 @@ module.exports = function (app, pool) {
   // Hidden test accounts (students.is_test) skip the start-time gate so the whole flow can be rehearsed before the party.
   const timing = (info, student) => { const st = startMs(info); return { startsAt: st, deadlineAt: deadlineMs(info), serverNow: Date.now(), checkinOpen: st == null || Date.now() >= st || !!(student && student.is_test) }; };
   const todayTz = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tashkent' }); // YYYY-MM-DD
+  // Inactive students (not enrolled in any group) can't register; hidden test accounts are exempt.
+  async function inGroup(student) {
+    if (student.is_test) return true;
+    const r = await pool.query('SELECT 1 FROM groups WHERE student_ids @> to_jsonb($1::text) LIMIT 1', [student.id]);
+    return r.rows.length > 0;
+  }
   const shortName = s => `${s.first_name || ''} ${(s.last_name || '').slice(0, 1)}${s.last_name ? '.' : ''}`.trim();
   async function rsvpState(info, sid) {
     const [mine, all] = await Promise.all([
@@ -468,7 +476,9 @@ module.exports = function (app, pool) {
       const sid = req.student.id;
       const info = await getCfg('party_info', { enabled: false });
       const st = await rsvpState(info, sid);
-      res.json({ info, ...timing(info, req.student), queue: { battle: queues.battle.has(sid), mafia: queues.mafia.has(sid) }, queueCounts: { battle: queues.battle.size, mafia: queues.mafia.size }, lastResult: lastResults.get(sid) || null, signupBefore: st.before, regEnded: st.ended, eligible: Number(req.student.balance || 0) >= 0, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
+      const grouped = await inGroup(req.student);
+      const removed = (await pool.query('SELECT reason, removed_at FROM party_removed WHERE student_id=$1', [sid])).rows[0] || null;
+      res.json({ info, ...timing(info, req.student), queue: { battle: queues.battle.has(sid), mafia: queues.mafia.has(sid) }, queueCounts: { battle: queues.battle.size, mafia: queues.mafia.size }, lastResult: lastResults.get(sid) || null, signupBefore: st.before, regEnded: st.ended, eligible: grouped && Number(req.student.balance || 0) >= 0, notInGroup: !grouped, removed: removed && !st.going ? { reason: removed.reason, at: removed.removed_at } : null, going: st.going, checkedIn: st.checkedIn, goingCount: st.count, closed: st.closed, closedWhy: st.closedWhy, game: gameView(sid, false) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post('/api/student/party/rsvp', async (req, res) => {
@@ -476,10 +486,12 @@ module.exports = function (app, pool) {
       const info = await getCfg('party_info', { enabled: false });
       if (!info.enabled) return res.status(400).json({ error: 'Registration is not open yet.' });
       // Only students whose balance is not negative (zero counts as positive) may sign up (staff can still add anyone by hand).
+      if (!(await inGroup(req.student))) return res.status(403).json({ error: 'Registration is only for active students who are enrolled in a group. Please contact the office.' });
       if (Number(req.student.balance || 0) < 0) return res.status(403).json({ error: 'Registration is only for students with a positive balance. Please contact the office.' });
       const st = await rsvpState(info, req.student.id);
       if (st.closed) return res.status(400).json({ error: st.closedWhy === 'full' ? 'Sorry, the party is full.' : st.closedWhy === 'before' ? `Registration opens on ${info.opensAt}.` : 'Registration has closed.' });
       await pool.query('INSERT INTO party_rsvps(student_id) VALUES($1) ON CONFLICT DO NOTHING', [req.student.id]);
+      await pool.query('DELETE FROM party_removed WHERE student_id=$1', [req.student.id]);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });

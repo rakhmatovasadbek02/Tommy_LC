@@ -123,7 +123,9 @@ function partyCard() {
            : !S.checkinOpen ? `${S.regEnded ? '' : '<button class="sp-btn pt-btn pt-cancel" onclick="rsvp(false)">Cancel my spot</button>'}`
            : `<button class="sp-btn sp-btn-primary pt-btn" onclick="checkin()">📍 I’m here</button><p style="font-size:12px;color:var(--text-secondary);text-align:center;margin:6px 0 0">Press this when you arrive at the party — it lets you join the games.</p>
               ${S.regEnded ? '' : '<button class="sp-btn pt-btn pt-cancel" onclick="rsvp(false)">Cancel my spot</button>'}`}`
+      : S.removed ? `<div class="sp-banner red"><i class="fas fa-circle-exclamation"></i> Your party registration was cancelled because you are not enrolled in a group. Only active students can attend. Please contact the office if you think this is a mistake.</div>`
       : S.signupBefore ? `<div class="sp-banner amber">Registration opens on ${e(i.opensAt)}.</div>`
+      : S.notInGroup ? `<div class="sp-banner red">Registration is only for active students who are enrolled in a group. Please contact the office.</div>`
       : !S.eligible ? `<div class="sp-banner red">Registration is only for students with a positive balance. Please contact the office.</div>`
       : S.closed ? `<div class="sp-banner red">${S.closedWhy === 'full' ? 'Sorry, the party is full.' : 'Registration has closed.'}</div>`
       : `<button class="sp-btn sp-btn-primary pt-btn" onclick="rsvp(true)">🎟️ Register for the party</button>`}
